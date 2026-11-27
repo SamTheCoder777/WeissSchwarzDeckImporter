@@ -2125,7 +2125,7 @@ Rectangle {
                             id: triggerFilter
                             Layout.fillWidth: true
                             property string text: ""
-                            model: Triggers.filterOptions(["CHOICE", "COMEBACK", "SALVAGE", "DRAW", "BOOK", "FOCUS", "GATE", "PANTS", "POOL", "STOCK", "BAG", "RETURN", "BOUNCE", "SHOT", "SOUL", "STANDBY", "TREASURE", "BAR", "DISCOVERY", "CHANCE"])
+                            model: Triggers.filterOptions(["CHOICE", "COMEBACK", "SALVAGE", "DRAW", "BOOK", "FOCUS", "GATE", "PANTS", "POOL", "STOCK", "BAG", "RETURN", "BOUNCE", "SHOT", "SOUL", "STANDBY", "TREASURE", "BAR", "RECOVERY", "DISCOVERY", "CHANCE"])
                             textRole: "label"
                             currentIndex: {
                                 for (var i = 0; i < model.length; ++i)

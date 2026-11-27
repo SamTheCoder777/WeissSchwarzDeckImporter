@@ -1,6 +1,6 @@
 .pragma library
 
-var labels = {DISCOVERY:"Discovery", CHANCE:"Chance", SOUL:"Soul", CHOICE:"Choice", DRAW:"Draw", FOCUS:"Focus", GATE:"Gate", COMEBACK:"Comeback",
+var labels = {RECOVERY: "Recovery", DISCOVERY:"Discovery", CHANCE:"Chance", SOUL:"Soul", CHOICE:"Choice", DRAW:"Draw", FOCUS:"Focus", GATE:"Gate", COMEBACK:"Comeback",
               POOL:"Pool", RETURN:"Return", TREASURE:"Treasure", SHOT:"Shot", STANDBY:"Standby"};
 var aliases = {BOOK:"DRAW", STOCK:"POOL", SALVAGE:"COMEBACK", PANTS:"GATE", BAG:"POOL", BOUNCE:"RETURN", BAR:"TREASURE"};
 function canonical(value) {

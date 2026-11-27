@@ -62,5 +62,6 @@
         <file>qml/shared/ActionButton.qml</file>
         <file>qml/shared/GalleryToolbar.qml</file>
         <file>qml/shared/CollectionHeader.qml</file>
+        <file>icon/triggers/recovery.gif</file>
     </qresource>
 </RCC>
