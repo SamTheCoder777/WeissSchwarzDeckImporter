@@ -101,6 +101,18 @@ add_executable(WSDeckImporter WIN32
     src/database/LocalDatabaseUpdater.h src/database/LocalDatabaseUpdater.cpp
 )
 
+if(WIN32)
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/appicon.rc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/appicon.rc"
+        @ONLY
+    )
+
+    target_sources(WSDeckImporter PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}/appicon.rc"
+    )
+endif()
+
 set(APP_VERSION "")
 find_package(Git QUIET)
 if(GIT_FOUND)
