@@ -246,17 +246,71 @@ Rectangle {
         }
     }
     component DeckNameLabel: Label {
+        id: titleLabel
+
+        property bool editing: false
+
         text: deckBuilder.deckName + (deckBuilder.dirty ? " •" : "")
         textFormat: Text.PlainText
-        color: renameArea.containsMouse ? "#80baff" : "#e6e6e6"
+        color: editing ? "transparent" : renameArea.containsMouse ? "#80baff" : "#e6e6e6"
+
         font.bold: true
         elide: Text.ElideRight
+        verticalAlignment: Text.AlignVCenter
+        Layout.preferredHeight: Math.max(28, implicitHeight)
+
+        function finishRename(save) {
+            if (!editing)
+                return;
+
+            const newName = nameEditor.text.trim();
+            editing = false;
+
+            if (save && newName.length > 0 && newName !== deckBuilder.deckName) {
+                deckBuilder.deckName = newName;
+            }
+
+            nameEditor.focus = false;
+        }
+
         MouseArea {
             id: renameArea
             anchors.fill: parent
+            enabled: !titleLabel.editing
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: deckBuilder.renameDeck()
+
+            onClicked: {
+                nameEditor.text = deckBuilder.deckName;
+                titleLabel.editing = true;
+                nameEditor.forceActiveFocus();
+                nameEditor.selectAll();
+            }
+        }
+
+        Basic.TextField {
+            id: nameEditor
+            anchors.fill: parent
+            visible: titleLabel.editing
+
+            font: titleLabel.font
+            color: "#e6e6e6"
+            padding: 0
+            selectByMouse: true
+            verticalAlignment: Text.AlignVCenter
+
+            background: Rectangle {
+                color: "#202226"
+                radius: 4
+                border.color: "#4d9dff"
+            }
+
+            onEditingFinished: titleLabel.finishRename(true)
+
+            Keys.onEscapePressed: function (event) {
+                titleLabel.finishRename(false);
+                event.accepted = true;
+            }
         }
     }
 
@@ -1603,7 +1657,10 @@ Rectangle {
                 spacing: 4
                 currentIndex: count ? 0 : -1
                 keyNavigationEnabled: true
-                Basic.ScrollBar.vertical: Basic.ScrollBar {}
+                Basic.ScrollBar.vertical: Basic.ScrollBar {
+                    policy: Basic.ScrollBar.AlwaysOn
+                    interactive: true
+                }
                 Keys.onReturnPressed: {
                     if (currentIndex >= 0)
                         root.chooseTitle(titlesPopup.filteredTitles[currentIndex]);
@@ -1831,13 +1888,11 @@ Rectangle {
                     target: null
                     acceptedDevices: PointerDevice.Mouse
 
-                    onWheel: function(event) {
+                    onWheel: function (event) {
                         const view = drawerList;
 
                         // Preserve pixel-based input; increase ordinary wheel scrolling.
-                        const distance = event.pixelDelta.y !== 0
-                            ? event.pixelDelta.y
-                            : (event.angleDelta.y / 120) * 90;
+                        const distance = event.pixelDelta.y !== 0 ? event.pixelDelta.y : (event.angleDelta.y / 120) * 90;
 
                         if (distance === 0) {
                             event.accepted = false;
@@ -1845,15 +1900,11 @@ Rectangle {
                         }
 
                         const minimum = view.originY;
-                        const maximum = Math.max(
-                            minimum,
-                            minimum + view.contentHeight - view.height);
+                        const maximum = Math.max(minimum, minimum + view.contentHeight - view.height);
 
                         view.cancelFlick();
 
-                        view.contentY = Math.max(
-                            minimum,
-                            Math.min(maximum, view.contentY - distance));
+                        view.contentY = Math.max(minimum, Math.min(maximum, view.contentY - distance));
 
                         event.accepted = true;
                     }
@@ -2091,6 +2142,9 @@ Rectangle {
                 Layout.fillHeight: true
                 clip: true
                 contentWidth: availableWidth
+
+                Basic.ScrollBar.vertical: Basic.ScrollBar {}
+
                 ColumnLayout {
                     width: filterScroll.availableWidth
                     spacing: 10
@@ -2123,6 +2177,7 @@ Rectangle {
                         }
                         DarkCombo {
                             id: triggerFilter
+                            alwaysShowScrollBar: true
                             Layout.fillWidth: true
                             property string text: ""
                             model: Triggers.filterOptions(["CHOICE", "COMEBACK", "SALVAGE", "DRAW", "BOOK", "FOCUS", "GATE", "PANTS", "POOL", "STOCK", "BAG", "RETURN", "BOUNCE", "SHOT", "SOUL", "STANDBY", "TREASURE", "BAR", "RECOVERY", "DISCOVERY", "CHANCE"])

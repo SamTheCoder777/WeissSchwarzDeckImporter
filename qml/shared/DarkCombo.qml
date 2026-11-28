@@ -12,6 +12,7 @@ Basic.ComboBox {
     font.pixelSize: 12
     hoverEnabled: true
     opacity: enabled ? 1 : 0.45
+    property bool alwaysShowScrollBar: false
     contentItem: Text {
         text: control.displayText
         font: control.font
@@ -59,7 +60,13 @@ Basic.ComboBox {
             implicitHeight: contentHeight
             model: control.popup.visible ? control.delegateModel : null
             currentIndex: control.highlightedIndex
-            Basic.ScrollBar.vertical: Basic.ScrollBar {}
+            Basic.ScrollBar.vertical: Basic.ScrollBar {
+                policy: control.alwaysShowScrollBar
+                    ? Basic.ScrollBar.AlwaysOn
+                    : Basic.ScrollBar.AsNeeded
+
+                interactive: true
+            }
         }
         background: Rectangle {
             color: "#282d35"
