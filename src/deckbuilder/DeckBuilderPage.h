@@ -1,7 +1,9 @@
 #pragma once
 #include <QWidget>
+
 class DeckBuilderController;
 class QQuickWidget;
+class DeckTabsController;
 
 class DeckBuilderPage final : public QWidget
 {
@@ -13,4 +15,5 @@ public:
 private:
     DeckBuilderController *controller_;
     QQuickWidget *view_;
+    DeckTabsController *tabs_ = nullptr;
 };

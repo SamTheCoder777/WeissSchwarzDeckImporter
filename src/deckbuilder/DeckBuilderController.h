@@ -75,6 +75,11 @@ class DeckBuilderController final : public QObject
 public:
     explicit DeckBuilderController(QString path, QWidget *dialogParent);
     ~DeckBuilderController() override;
+
+    QVariantMap captureSession() const;
+    void restoreSession(const QVariantMap &state);
+    bool saveSession(const QVariantMap &state, bool markCurrentSaved = false);
+
     QVariantList titles() const { return titles_; }
     QString catalogueNotice() const { return catalogueNotice_; }
     QVariantList results() const { return results_; }
@@ -203,6 +208,7 @@ private:
     bool referenceRunning_ = false, referencePending_ = false, referenceAppend_ = false;
     quint64 referenceGeneration_ = 0;
     int totalMatches_ = 0, page_ = 0, deckRevision_ = 0;
+    quint64 sessionGeneration_ = 0;
     quint64 generation_ = 0, titlesGeneration_ = 0;
     bool editionChangePending_ = false;
 
@@ -224,6 +230,7 @@ private:
     };
     QVector<MembershipEdit> undoEdits_;
     QVector<MembershipEdit> redoEdits_;
+
     void clearDeckHistory();
     bool applyMembershipEdit(const MembershipEdit &edit, bool undo);
 };

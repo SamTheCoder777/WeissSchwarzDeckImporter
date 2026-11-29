@@ -99,6 +99,7 @@ add_executable(WSDeckImporter WIN32
     src/deckbuilder/DeckBuilderController.h src/deckbuilder/DeckBuilderController.cpp
     src/gallery/GalleryController.h src/gallery/GalleryController.cpp
     src/database/LocalDatabaseUpdater.h src/database/LocalDatabaseUpdater.cpp
+    src/deckbuilder/DeckTabsController.cpp src/deckbuilder/DeckTabsController.h
 )
 
 if(WIN32)

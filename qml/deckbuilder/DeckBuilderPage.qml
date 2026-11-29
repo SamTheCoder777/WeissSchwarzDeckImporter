@@ -29,6 +29,100 @@ Rectangle {
     property var drawerCollapsedGroups: ({})
     property int drawerRestoreSerial: 0
 
+    property bool restoringDeckTab: false
+    property int deckTabViewSerial: 0
+
+    function copyTabValue(value) {
+        return value === null ? null : JSON.parse(JSON.stringify(value));
+    }
+    function captureDeckTabView() {
+        return {
+            titleNumber: root.titleNumber,
+            preferredGroupId: root.preferredGroupId,
+            query: quickName.text,
+            filters: root.copyTabValue(root.appliedFilters),
+            group: root.groupMode,
+            sort: root.sortMode,
+            descending: root.descending,
+            collapsed: root.copyTabValue(root.collapsedGroups),
+            drawerCollapsed: root.copyTabValue(root.drawerCollapsedGroups),
+            referenceSort: root.copyTabValue(root.referenceSortOverride),
+            browserY: browser.contentY - browser.originY,
+            drawerY: drawerList.contentY - drawerList.originY,
+            drawerOpen: deckDrawer.visible,
+            pendingSearch: searchTimer.running
+        };
+    }
+    function selectDeckTab(id) {
+        if (id === deckTabs.activeDeckTabId) return;
+        root.forceActiveFocus(); // Commit an in-place name edit before switching.
+        deckTabs.activateDeckTab(id, root.captureDeckTabView());
+    }
+    function addDeckTab() {
+        root.forceActiveFocus();
+        deckTabs.createDeckTab(root.captureDeckTabView());
+    }
+    function closeDeckTab(id) {
+        root.forceActiveFocus();
+        deckTabs.closeDeckTab(id, root.captureDeckTabView());
+    }
+    function restoreDeckTabView(state) {
+        const fresh = !state || state.query === undefined;
+        state = state || {};
+        root.titleNumber = state.titleNumber || "";
+        root.preferredGroupId = state.preferredGroupId || root.titleNumber;
+        quickName.text = state.query || "";
+        root.appliedFilters = state.filters || {};
+        root.groupMode = state.group || "color";
+        root.sortMode = state.sort || "colorLevelCostPower";
+        root.descending = state.descending === undefined ? true : state.descending;
+        root.collapsedGroups = state.collapsed || {};
+        root.drawerCollapsedGroups = state.drawerCollapsed || {};
+        root.referenceSortOverride = state.referenceSort || null;
+        root.browserRowCache = {};
+        root.referenceRowCache = {};
+        browserRowsModel.clear();
+        referenceRowsModel.clear();
+        drawerRowsModel.clear();
+        root.restoringDeckTab = false;
+        root.rebuildRows();
+        root.syncDrawerRows();
+        const serial = ++root.deckTabViewSerial;
+        const tabId = deckTabs.activeDeckTabId;
+        Qt.callLater(function() {
+            if (serial !== root.deckTabViewSerial || tabId !== deckTabs.activeDeckTabId) return;
+            browser.forceLayout();
+            drawerList.forceLayout();
+            browser.contentY = Math.max(browser.originY, Math.min(
+                browser.originY + Number(state.browserY || 0),
+                Math.max(browser.originY, browser.originY + browser.contentHeight - browser.height)));
+            drawerList.contentY = Math.max(drawerList.originY, Math.min(
+                drawerList.originY + Number(state.drawerY || 0),
+                Math.max(drawerList.originY, drawerList.originY + drawerList.contentHeight - drawerList.height)));
+            if (state.drawerOpen) deckDrawer.open();
+            if (fresh || state.pendingSearch) {
+                if (!root.titleNumber && deckBuilder.titles.length) {
+                    root.titleNumber = deckBuilder.titles[0].titleNumber;
+                    root.preferredGroupId = root.titleNumber;
+                }
+                if (root.titleNumber) root.runSearch(0);
+            }
+            loadTimer.restart();
+        });
+    }
+
+    Shortcut {
+        sequence: "Ctrl+T"
+        enabled: root.visible && deckTabs.tabNavigationEnabled
+        onActivated: root.addDeckTab()
+    }
+    Shortcut {
+        sequence: "Ctrl+W"
+        enabled: root.visible && deckTabs.tabNavigationEnabled
+        onActivated: root.closeDeckTab(deckTabs.activeDeckTabId)
+    }
+
+
     ListModel {
         id: drawerRowsModel
         Component.onCompleted: Qt.callLater(root.syncDrawerRows)
@@ -38,7 +132,36 @@ Rectangle {
         target: deckBuilder
 
         function onDeckChanged() {
+            if (root.restoringDeckTab)
+                return;
             root.syncDrawerRows();
+        }
+    }
+
+    Connections {
+        target: deckTabs
+
+        function onDeckTabAboutToChange() {
+            root.restoringDeckTab = true;
+
+            ++root.deckTabViewSerial;
+            ++root.drawerRestoreSerial;
+
+            searchTimer.stop();
+            loadTimer.stop();
+            referenceLoadTimer.stop();
+
+            root.hideReferencePreview();
+
+            advanced.close();
+            titlesPopup.close();
+            exportMenu.close();
+            referencePopup.close();
+            deckDrawer.close();
+        }
+
+        function onDeckTabActivated(viewState) {
+            root.restoreDeckTabView(viewState);
         }
     }
 
@@ -509,6 +632,8 @@ Rectangle {
         root.applyReferenceSort();
     }
     function runSearch(page) {
+        if (root.restoringDeckTab)
+            return;
         var filters = Object.assign({}, root.appliedFilters);
         filters._deckQuickSearch = quickName.text.trim();
         filters._deckGroup = root.groupMode;
@@ -611,6 +736,8 @@ Rectangle {
             model.remove(desired.length, model.count - desired.length);
     }
     function rebuildRows() {
+        if (root.restoringDeckTab)
+            return;
         root.syncRows(browserRowsModel, deckBuilder.results, root.browserColumns, true, root.browserRowCache);
     }
     function rebuildReferenceRows() {
@@ -632,6 +759,8 @@ Rectangle {
         referenceLoadTimer.restart();
     }
     function maybeLoadMore() {
+        if (root.restoringDeckTab)
+            return;
         if (root.visible && !deckBuilder.busy && deckBuilder.hasMore && !deckBuilder.loadError && browser.contentY + browser.height >= browser.contentHeight - 600)
             deckBuilder.loadMore();
     }
@@ -757,6 +886,8 @@ Rectangle {
     Connections {
         target: deckBuilder
         function onTitlesChanged() {
+            if (root.restoringDeckTab)
+                return;
             var previous = root.titleNumber || root.preferredGroupId;
             root.titleNumber = "";
             for (var i = 0; i < deckBuilder.titles.length; ++i) {
@@ -773,19 +904,27 @@ Rectangle {
             }
         }
         function onResultsReset() {
+            if (root.restoringDeckTab)
+                return;
             root.collapsedGroups = {};
             root.browserRowCache = {};
             browserRowsModel.clear();
             browser.positionViewAtBeginning();
         }
         function onResultsChanged() {
+            if (root.restoringDeckTab)
+                return;
             root.rebuildRows();
             loadTimer.restart();
         }
         function onStateChanged() {
+            if (root.restoringDeckTab)
+                return;
             loadTimer.restart();
         }
         function onReferenceReset() {
+            if (root.restoringDeckTab)
+                return;
             root.hideReferencePreview();
             root.referenceRowCache = {};
             root.referenceCollapsedGroups = {};
@@ -793,6 +932,8 @@ Rectangle {
             referenceList.positionViewAtBeginning();
         }
         function onReferenceChanged() {
+            if (root.restoringDeckTab)
+                return;
             root.rebuildReferenceRows();
             referenceLoadTimer.restart();
         }
@@ -802,6 +943,17 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 10
         spacing: 8
+        DeckTabsBar {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 36
+            Layout.minimumHeight: 36
+            Layout.maximumHeight: 36
+            Layout.fillHeight: false
+            controller: deckTabs
+            onTabSelected: function(id) { root.selectDeckTab(id); }
+            onTabCloseRequested: function(id) { root.closeDeckTab(id); }
+            onNewTabRequested: root.addDeckTab()
+        }
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
@@ -1810,7 +1962,7 @@ Rectangle {
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
                 DarkButton {
-                    text: "New Deck"
+                    text: "Clear deck"
                     enabled: !deckBuilder.exporting
                     onClicked: deckBuilder.newDeck()
                 }

@@ -63,5 +63,6 @@
         <file>qml/shared/GalleryToolbar.qml</file>
         <file>qml/shared/CollectionHeader.qml</file>
         <file>icon/triggers/recovery.gif</file>
+        <file>qml/deckbuilder/DeckTabsBar.qml</file>
     </qresource>
 </RCC>

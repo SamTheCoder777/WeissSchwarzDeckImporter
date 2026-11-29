@@ -14,6 +14,7 @@
 
 #include "DeckBuilderController.h"
 #include "DeckBuilderImages.h"
+#include "DeckTabsController.h"
 
 DeckBuilderPage::DeckBuilderPage(DeckBuilderController *controller, QWidget *parent)
     : QWidget(parent)
@@ -23,7 +24,10 @@ DeckBuilderPage::DeckBuilderPage(DeckBuilderController *controller, QWidget *par
     view_ = new QQuickWidget(this);
     view_->setResizeMode(QQuickWidget::SizeRootObjectToView);
     view_->engine()->addImageProvider("deckcards", new DeckBuilderImageProvider);
+    tabs_ = new DeckTabsController(controller_, this);
+
     view_->rootContext()->setContextProperty("deckBuilder", controller_);
+    view_->rootContext()->setContextProperty("deckTabs", tabs_);
     view_->setSource(QUrl("qrc:/qml/deckbuilder/DeckBuilderPage.qml"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -65,5 +69,5 @@ DeckBuilderPage::DeckBuilderPage(DeckBuilderController *controller, QWidget *par
 }
 bool DeckBuilderPage::confirmClose()
 {
-    return controller_->confirmDiscard();
+    return tabs_->confirmAllDeckTabs();
 }

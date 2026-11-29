@@ -26,6 +26,7 @@
 #include <QQuickWidget>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -1232,6 +1233,7 @@ void DeckBuilderController::dispatchSearch()
     searchRunning_ = true;
     loadingMore_ = pendingAppend_;
     const bool append = loadingMore_;
+    const quint64 sessionSerial = sessionGeneration_;
     const quint64 serial = generation_;
     const QString path = path_, edition = edition_, title = title_, language = language_;
     const QVariantMap filters = filters_;
@@ -1242,9 +1244,13 @@ void DeckBuilderController::dispatchSearch()
     connect(watcher,
             &QFutureWatcher<QVariantMap>::finished,
             this,
-            [this, watcher, serial, append, offset] {
+            [this, watcher, serial, sessionSerial, append, offset] {
                 const QVariantMap result = watcher->result();
                 watcher->deleteLater();
+
+                if (sessionSerial != sessionGeneration_)
+                    return;
+
                 searchRunning_ = false;
                 loadingMore_ = false;
                 if (serial == generation_) {
@@ -1368,6 +1374,7 @@ void DeckBuilderController::dispatchReference()
 {
     referencePending_ = false;
     referenceRunning_ = true;
+    const quint64 sessionSerial = sessionGeneration_;
     const quint64 serial = referenceGeneration_;
     const bool append = referenceAppend_;
     const int offset = append ? int(referenceResults_.size()) : 0;
@@ -1386,9 +1393,13 @@ void DeckBuilderController::dispatchReference()
     connect(watcher,
             &QFutureWatcher<QVariantMap>::finished,
             this,
-            [this, watcher, serial, append, offset] {
+            [this, watcher, serial, sessionSerial, append, offset] {
                 const QVariantMap result = watcher->result();
                 watcher->deleteLater();
+
+                if (sessionSerial != sessionGeneration_)
+                    return;
+
                 referenceRunning_ = false;
                 if (serial == referenceGeneration_) {
                     const QVariantList cards = result.value("cards").toList();
@@ -1932,4 +1943,126 @@ void DeckBuilderController::redoDeckEdit()
     undoEdits_.append(edit);
     changedDeck();
     setStatus("Redid card addition/removal.");
+}
+
+static QVector<DeckBuilderDeckModel::Entry> deckSessionEntries(const QVariantMap &state)
+{
+    QVector<DeckBuilderDeckModel::Entry> entries;
+    for (const QVariant &value : state.value("entries").toList()) {
+        const QVariantMap row = value.toMap();
+        entries.append({row.value("card").toMap(), row.value("quantity").toInt()});
+    }
+    return entries;
+}
+
+QVariantMap DeckBuilderController::captureSession() const
+{
+    QVariantList entries;
+    for (const auto &entry : deck_.entries())
+        entries.append(QVariantMap{{"card", entry.card}, {"quantity", entry.quantity}});
+    const auto editsToList = [](const QVector<MembershipEdit> &edits) {
+        QVariantList result;
+        for (const auto &edit : edits)
+            result.append(QVariantMap{{"code", edit.code},
+                                      {"edition", edit.edition},
+                                      {"before", edit.before},
+                                      {"after", edit.after}});
+        return result;
+    };
+    return {{"name", name_},
+            {"edition", edition_},
+            {"language", language_},
+            {"title", title_},
+            {"catalogueNotice", catalogueNotice_},
+            {"status", status_},
+            {"loadError", loadError_},
+            {"filters", filters_},
+            {"selected", selected_},
+            {"titles", titles_},
+            {"results", results_},
+            {"entries", entries},
+            {"undo", editsToList(undoEdits_)},
+            {"redo", editsToList(redoEdits_)},
+            {"totalMatches", totalMatches_},
+            {"page", page_},
+            {"dirty", dirty_},
+            {"cataloguePending", titlesRunning_},
+            {"searchPending", searchRunning_ || searchPending_},
+            {"appendPending", loadingMore_ || pendingAppend_},
+            {"referenceDeckOnly", referenceDeckOnly_},
+            {"referenceDescending", referenceDescending_},
+            {"referenceGroup", referenceGroup_},
+            {"referenceSort", referenceSort_}};
+}
+
+void DeckBuilderController::restoreSession(const QVariantMap &state)
+{
+    const quint64 sessionSerial = ++sessionGeneration_;
+    ++generation_;
+    ++titlesGeneration_;
+    closeReference();
+    referenceRunning_ = referencePending_ = referenceAppend_ = false;
+    searchRunning_ = searchPending_ = pendingAppend_ = loadingMore_ = false;
+    titlesRunning_ = false;
+
+    name_ = state.value("name", "My Deck").toString();
+    edition_ = state.value("edition", "jp").toString();
+    language_ = state.value("language", "EN").toString();
+    title_ = state.value("title").toString();
+    catalogueNotice_ = state.value("catalogueNotice").toString();
+    status_ = state.value("status").toString();
+    loadError_ = state.value("loadError").toString();
+    filters_ = state.value("filters").toMap();
+    selected_ = state.value("selected").toMap();
+    titles_ = state.value("titles").toList();
+    results_ = state.value("results").toList();
+    totalMatches_ = state.value("totalMatches").toInt();
+    page_ = state.value("page").toInt();
+    referenceDeckOnly_ = state.value("referenceDeckOnly").toBool();
+    referenceDescending_ = state.value("referenceDescending").toBool();
+    referenceGroup_ = state.value("referenceGroup", "none").toString();
+    referenceSort_ = state.value("referenceSort", "code").toString();
+
+    const auto listToEdits = [](const QVariantList &rows) {
+        QVector<MembershipEdit> result;
+        for (const QVariant &value : rows) {
+            const QVariantMap row = value.toMap();
+            result.append({row.value("code").toString(),
+                           row.value("edition").toString(),
+                           row.value("before").toInt(),
+                           row.value("after").toInt()});
+        }
+        return result;
+    };
+    undoEdits_ = listToEdits(state.value("undo").toList());
+    redoEdits_ = listToEdits(state.value("redo").toList());
+    deck_.replace(deckSessionEntries(state));
+    changedDeck(state.value("dirty").toBool());
+    emit titlesChanged();
+    emit resultsChanged();
+    emit selectedChanged();
+    emit stateChanged();
+
+    QTimer::singleShot(0, this, [this, state, sessionSerial] {
+        if (sessionSerial != sessionGeneration_)
+            return;
+        if (state.value("cataloguePending").toBool()) {
+            reload();
+        } else if (state.value("searchPending").toBool() && !searchRunning_ && !title_.isEmpty()) {
+            searchPending_ = true;
+            pendingAppend_ = state.value("appendPending").toBool() && !results_.isEmpty();
+            dispatchSearch();
+        }
+    });
+}
+
+bool DeckBuilderController::saveSession(const QVariantMap &state, bool markCurrentSaved)
+{
+    if (!saveEntries(deckSessionEntries(state),
+                     state.value("edition").toString(),
+                     state.value("name", "My Deck").toString()))
+        return false;
+    if (markCurrentSaved)
+        changedDeck(false);
+    return true;
 }
