@@ -1468,7 +1468,7 @@ bool DeckBuilderController::saveEntries(const QVector<DeckBuilderDeckModel::Entr
     QString text = "# WSDeckImporter Exported\n";
     text += "# name=" + QString::fromLatin1(QUrl::toPercentEncoding(cleanName)) + '\n';
     text += "Name: " + cleanName + '\n';
-    text += "Date: " + QDateTime::currentDateTime().toString("HH:mm  dd-MM-yyyy") + '\n';
+    text += "Date: " + QDateTime::currentDateTime().toString("HH:mm  MM/dd/yyyy") + '\n';
     text += "Sleeve: \n\nCards:\n";
 
     for (const auto &entry : entries) {

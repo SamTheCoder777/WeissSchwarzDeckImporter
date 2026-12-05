@@ -1058,7 +1058,7 @@ void DetectionPage::exportDeck() {
         out << "# WSDeckImporter Exported\n"
             << "# name=Detected%20cards\n"
             << "Name: Detected cards\n"
-            << "Date: " << QDateTime::currentDateTime().toString("HH:mm  dd-MM-yyyy") << '\n'
+            << "Date: " << QDateTime::currentDateTime().toString("HH:mm  MM/dd/yyyy") << '\n'
             << "Sleeve: \n\n"
             << "Cards:\n";
 
