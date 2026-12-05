@@ -60,7 +60,7 @@ Item {
             Layout.fillHeight: true
             orientation: Qt.Horizontal
             CollectionGrid {
-                SplitView.preferredWidth: parent.width * 0.62
+                SplitView.preferredWidth: Math.round(parent.width * 0.62)
                 SplitView.minimumWidth: 190
                 cards: root.cards
                 editable: root.editable
@@ -75,7 +75,7 @@ Item {
                 }
             }
             Rectangle {
-                SplitView.preferredWidth: parent.width * 0.38
+                SplitView.preferredWidth: Math.round(parent.width * 0.38)
                 SplitView.minimumWidth: 240
                 color: "#262b33"
                 radius: 8

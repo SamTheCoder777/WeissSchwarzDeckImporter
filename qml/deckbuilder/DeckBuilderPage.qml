@@ -570,10 +570,19 @@ Rectangle {
                 Image {
                     id: art
                     anchors.fill: parent
+
                     source: deckBuilder.imageSource(tile.card.picture || "")
-                    sourceSize: Qt.size(300, 420)
+
+                    sourceSize: Qt.size(
+                        Math.max(1, Math.ceil(width)),
+                        Math.max(1, Math.ceil(height))
+                    )
+
                     asynchronous: true
                     fillMode: Image.PreserveAspectFit
+
+                    smooth: true
+                    mipmap: false
                 }
                 Label {
                     anchors.centerIn: parent
@@ -2077,7 +2086,7 @@ Rectangle {
                         if (root.previewAnchor === deckInfoArea)
                             root.hideReferencePreview();
                     }
-                    height: rowHeader ? 34 : 90
+                    height: rowHeader ? 34 : 112
                     color: rowHeader ? "transparent" : deckInfoHover.hovered ? "#303843" : "#2a3039"
                     radius: 8
                     Shared.CollectionHeader {
@@ -2134,11 +2143,29 @@ Rectangle {
                                 anchors.fill: parent
                                 spacing: 12
                                 Image {
-                                    Layout.preferredWidth: 44
-                                    Layout.preferredHeight: 62
+                                    Layout.fillWidth: false
+                                    Layout.fillHeight: false
+                                    Layout.alignment: Qt.AlignVCenter
+
+                                    Layout.minimumWidth: 62
+                                    Layout.preferredWidth: 62
+                                    Layout.maximumWidth: 62
+
+                                    Layout.minimumHeight: 87
+                                    Layout.preferredHeight: 87
+                                    Layout.maximumHeight: 87
+
                                     source: deckBuilder.imageSource(deckRow.cardData.picture || "")
+
+                                    sourceSize: Qt.size(
+                                        Math.max(1, Math.ceil(width)),
+                                        Math.max(1, Math.ceil(height))
+                                    )
+
                                     asynchronous: true
                                     fillMode: Image.PreserveAspectFit
+                                    smooth: true
+                                    mipmap: false
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true

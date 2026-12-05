@@ -133,6 +133,15 @@ Rectangle {
                     var revision = cardDatabase.dataRevision;
                     return cardDatabase.cardImageSource(root.cardId);
                 }
+
+                sourceSize: Qt.size(
+                    Math.max(1, Math.ceil(width)),
+                    Math.max(1, Math.ceil(height))
+                )
+
+                smooth: true
+                mipmap: false
+
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
                 cache: true

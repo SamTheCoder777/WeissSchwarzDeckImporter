@@ -129,6 +129,7 @@ public:
         QImage image = image_;
         if (!image.isNull() && size_.width() > 0 && size_.height() > 0)
             image = image.scaled(size_, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+
         return QQuickTextureFactory::textureFactoryForImage(image);
     }
     void cancel() override

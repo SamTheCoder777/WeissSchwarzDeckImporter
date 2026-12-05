@@ -166,11 +166,18 @@ Item {
                                             // Symmetric margins center the artwork in its tile.
                                             anchors.margins: 8
                                             source: root.sourceFor(tile.modelData)
-                                            sourceSize: Qt.size(300, 420)
+                                            sourceSize: Qt.size(
+                                                Math.max(1, Math.ceil(width)),
+                                                Math.max(1, Math.ceil(height))
+                                            )
+
                                             asynchronous: true
                                             fillMode: Image.PreserveAspectFit
                                             horizontalAlignment: Image.AlignHCenter
                                             verticalAlignment: Image.AlignVCenter
+
+                                            smooth: true
+                                            mipmap: false
                                         }
                                         Rectangle {
                                             visible: !root.editable && Number(tile.modelData.copies) > 0 && cardImage.status === Image.Ready && cardImage.paintedWidth > 0 && cardImage.paintedHeight > 0

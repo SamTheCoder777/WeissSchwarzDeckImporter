@@ -101,8 +101,8 @@ static QVector<DeckPngSection> deckPngSections(const QVector<DeckBuilderDeckMode
 static bool fitDeckPngPage(DeckPngPage &page)
 {
     const int contentWidth = 1944;
-    for (int width = 220; width >= 96; width -= 2) {
-        int cursor = 146;
+    for (int width = 240; width >= 96; width -= 2) {
+        int cursor = 66;
         for (auto &section : page.sections) {
             const int imageWidth = section.climax ? qRound(width * 1.4) : width;
             const int imageHeight = section.climax ? width : qRound(width * 1.4);
@@ -492,8 +492,8 @@ void DeckBuilderController::nextExportImage()
             if (climax && prepared.height() > prepared.width())
                 prepared = prepared.transformed(QTransform().rotate(90), Qt::SmoothTransformation);
 
-            exportImages_.append(prepared.scaled(climax ? 336 : 240,
-                                                 climax ? 240 : 336,
+            exportImages_.append(prepared.scaled(climax ? 672 : 480,
+                                                 climax ? 480 : 672,
                                                  Qt::KeepAspectRatio,
                                                  Qt::SmoothTransformation));
 
@@ -548,23 +548,6 @@ void DeckBuilderController::renderExport()
             return value;
         };
 
-        const QVariantMap stats = deckStatistics(cards);
-        const QStringList statKeys{"character",
-                                   "event",
-                                   "climax",
-                                   "soulTriggers",
-                                   "level0",
-                                   "level1",
-                                   "level2",
-                                   "level3"};
-        const QStringList statLabels{"Character",
-                                     "Event",
-                                     "Climax",
-                                     "Trigger icons",
-                                     "Lv 0",
-                                     "Lv 1",
-                                     "Lv 2",
-                                     "Lv 3"};
         QStringList saved;
         auto failure = [&saved](const QString &message) {
             return saved.isEmpty() ? message
@@ -586,18 +569,6 @@ void DeckBuilderController::renderExport()
             painter.drawText(QRect(28, 16, 1944, 38),
                              Qt::AlignVCenter,
                              painter.fontMetrics().elidedText(name, Qt::ElideRight, 1944));
-
-            painter.setFont(font(17));
-            for (int i = 0; i < statKeys.size(); ++i) {
-                const int x = 28 + (i % 4) * 486;
-                const int y = 64 + (i / 4) * 30;
-                painter.fillRect(QRect(x, y + 5, 3, 17), QColor("#edbd58"));
-                painter.setPen(QColor("#dce5ef"));
-                painter.drawText(QRect(x + 12, y, 468, 27),
-                                 Qt::AlignVCenter,
-                                 statLabels[i] + ": "
-                                     + QString::number(stats.value(statKeys[i]).toInt()));
-            }
 
             for (const auto &section : page.sections) {
                 painter.setPen(QColor("#b7c9e2"));

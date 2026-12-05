@@ -835,13 +835,24 @@ Rectangle {
                                 id: candImg
                                 anchors.fill: parent
                                 anchors.margins: 2
+
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true
+                                cache: true
+
+                                smooth: true
+                                mipmap: false
+
+                                sourceSize: Qt.size(
+                                    Math.max(1, Math.ceil(width)),
+                                    Math.max(1, Math.ceil(height))
+                                )
+
                                 source: {
                                     var revision = cardDatabase.dataRevision;
                                     return cardDatabase.cardImageSource(deckCode);
                                 }
-                                cache: true
+
                                 visible: !delegateRoot.fetchFailed && status === Image.Ready
                             }
                             BusyIndicator {
@@ -1275,6 +1286,13 @@ Rectangle {
                                     var revision = cardDatabase.dataRevision;
                                     return cardDatabase.cardImageSource(modelData.cardCode);
                                 }
+                                smooth: true
+                                mipmap: false
+
+                                sourceSize: Qt.size(
+                                    Math.max(1, Math.ceil(width)),
+                                    Math.max(1, Math.ceil(height))
+                                )
                             }
                         }
                         ColumnLayout {

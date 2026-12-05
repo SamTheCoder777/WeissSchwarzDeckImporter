@@ -92,6 +92,14 @@ ScrollView {
 
                     return cardDatabase.cardImageSource(root.card.cardCode || root.card.cardId || "");
                 }
+                sourceSize: Qt.size(
+                    Math.max(1, Math.ceil(width)),
+                    Math.max(1, Math.ceil(height))
+                )
+
+                smooth: true
+                mipmap: false
+
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
             }

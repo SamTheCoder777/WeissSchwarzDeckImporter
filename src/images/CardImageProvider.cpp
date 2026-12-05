@@ -290,8 +290,22 @@ void CardImageResponse::cancel()
         Qt::QueuedConnection);
 }
 
-QQuickTextureFactory* CardImageResponse::textureFactory() const {
-    return QQuickTextureFactory::textureFactoryForImage(image_);
+QQuickTextureFactory *CardImageResponse::textureFactory() const
+{
+    if (image_.isNull())
+        return nullptr;
+
+    QImage displayImage = image_;
+
+    if (requestedSize_.width() > 0 && requestedSize_.height() > 0) {
+        const QSize targetSize = image_.size().scaled(requestedSize_, Qt::KeepAspectRatio);
+
+        if (targetSize.width() < image_.width() || targetSize.height() < image_.height()) {
+            displayImage = image_.scaled(targetSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+    }
+
+    return QQuickTextureFactory::textureFactoryForImage(displayImage);
 }
 
 CardImageProvider::CardImageProvider(DatabaseUtil* dbUtil)

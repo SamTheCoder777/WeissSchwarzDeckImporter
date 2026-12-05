@@ -22,6 +22,13 @@ Column {
             source: detailsColumn.imageSource
             asynchronous: true
             fillMode: Image.PreserveAspectFit
+            sourceSize: Qt.size(
+                Math.max(1, Math.ceil(width)),
+                Math.max(1, Math.ceil(height))
+            )
+
+            smooth: true
+            mipmap: false
         }
         ColumnLayout {
             Layout.fillWidth: true
