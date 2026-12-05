@@ -122,10 +122,7 @@ void ModelService::load(
 
     loading_ = true;
     loaded_ = false;
-    //if (modelStatus_) modelStatus_->setText("Loading model, please wait…");
     emit statusChanged("Loading model, please wait…");
-
-    //QApplication::setOverrideCursor(Qt::BusyCursor);
 
     QFuture<TcgCore *> fut = QtConcurrent::run([onnx, native_, imgSize_]() -> TcgCore * {
         try {
@@ -133,7 +130,8 @@ void ModelService::load(
                                native_,
                                imgSize_,
                                Config::instance().getUseAcceleration());
-        } catch (...) {
+        } catch (const std::exception &e) {
+            qCritical().noquote() << "TCG initialization failed:" << QString::fromUtf8(e.what());
             return nullptr;
         }
     });

@@ -100,6 +100,7 @@ add_executable(WSDeckImporter WIN32
     src/gallery/GalleryController.h src/gallery/GalleryController.cpp
     src/database/LocalDatabaseUpdater.h src/database/LocalDatabaseUpdater.cpp
     src/deckbuilder/DeckTabsController.cpp src/deckbuilder/DeckTabsController.h
+    src/models/index_builder.cpp src/models/index_builder.h src/models/tcg_core.cpp src/models/tcg_core.h src/models/tcg_geometry.h src/models/tcg_infer.cpp src/models/tcg_infer.h src/models/tcg_resample.h src/models/tcg_util.h
 )
 
 if(WIN32)
