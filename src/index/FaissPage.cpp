@@ -18,45 +18,34 @@ FaissPage::FaissPage(ModelService *models, IndexCatalog *catalog, QWidget *paren
 
 void FaissPage::buildUi()
 {
-    auto* qw = new QQuickWidget(this);
+    auto *qw = new QQuickWidget(this);
     qw->rootContext()->setContextProperty("catalog", catalog_);
     qw->rootContext()->setContextProperty("indexList", searchProxy_);
     qw->rootContext()->setContextProperty("config", &Config::instance());
+    qw->rootContext()->setContextProperty("modelService", models_);
     qw->setResizeMode(QQuickWidget::SizeRootObjectToView);
-    qw->setSource(QUrl("qrc:/qml/DownloadPage.qml"));
 
-    auto* layout = new QVBoxLayout(this);
+    auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(qw);
 
-    // Silence notif when loading default index
-    connect(catalog_, &QAbstractListModel::modelReset, this, [this] {
-        if (!Config::instance().getCurIndexId().isEmpty())
-            models_->setSilent(true);
-    });
+    connect(catalog_, &IndexCatalog::useIndexRequested, models_, &ModelService::changeIndex);
 
-    // use index requested
-    connect(catalog_, &IndexCatalog::useIndexRequested, this, [this](const QString& dir) {
-        models_->setIndexDir(dir);
-        // update default index
-        QString id = catalog_->activeIndexId();
-        Config::instance().setCurIndexId(id);
-
-        if (models_->isLoaded()) {
-            try{
-                models_->changeIndex(dir); // hot-swap if a model is set
-            }catch(const std::exception& e){
-                QMessageBox::critical(this, "Error Loading Model", QString::fromStdString(e.what()));
-            }
-        } /*else if (!models_->isSilent())
-            QMessageBox::information(
-                this,
-                "Index selected",
-                "Index set. Choose the ONNX model in Settings, then press Load.");*/
-
-        models_->setSilent(false);
+    connect(models_,
+            &ModelService::indexChangeFinished,
+            this,
+            [this](const QString &directory, bool ok, const QString &message) {
+                if (ok)
+                    catalog_->confirmUse(directory, models_->isLoaded());
+                else
+                    QMessageBox::warning(this, "Index not loaded", message);
+            });
+    connect(catalog_,
+            &IndexCatalog::compatibilityChecked,
+            models_,
+            &ModelService::refreshIndexCompatibility);
+    connect(catalog_, &IndexCatalog::errorOccurred, this, [this](const QString &message) {
+        QMessageBox::warning(this, "Index catalogue", message);
     });
-    connect(catalog_, &IndexCatalog::errorOccurred, this, [this](const QString& msg) {
-        QMessageBox::critical(this, "Index Catalog Error", msg);
-    });
+    qw->setSource(QUrl("qrc:/qml/DownloadPage.qml"));
 }

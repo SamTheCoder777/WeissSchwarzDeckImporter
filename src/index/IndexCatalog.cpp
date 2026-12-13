@@ -15,6 +15,7 @@
 
 #include "../core/Config.h"
 #include "../network/NetGuard.h"
+#include "IndexInstallPolicy.h"
 
 static bool isEnMode()
 {
@@ -26,6 +27,8 @@ IndexCatalog::IndexCatalog(QObject *parent)
     : QAbstractListModel(parent)
 {
     QDir().mkpath(installRoot());
+
+    connect(this, &QAbstractItemModel::modelReset, this, &IndexCatalog::refreshCompatibility);
 
     connect(&Config::instance(),
             &Config::detectLocaleModeChanged,
@@ -175,6 +178,8 @@ QVariant IndexCatalog::data(const QModelIndex &idx, int role) const
         return (int) Installed;
     case HasRemoteRole:
         return !r.files.isEmpty();
+    case CompatibilityErrorRole:
+        return r.compatibilityError;
     }
     return {};
 }
@@ -190,7 +195,8 @@ QHash<int, QByteArray> IndexCatalog::roleNames() const
             {StatusRole, "statusCode"},
             {ProgressRole, "progress"},
             {DownloadingRole, "downloading"},
-            {HasRemoteRole, "hasRemote"}};
+            {HasRemoteRole, "hasRemote"},
+            {CompatibilityErrorRole, "compatibilityError"}};
 }
 
 void IndexCatalog::touchRow(int row)
@@ -792,9 +798,17 @@ void IndexCatalog::startDownload(int row)
         return;
     }
 
-    if (rows_[row].files.isEmpty()) {
-        setStatus("This index has no downloadable files.");
-        return;
+    for (const char *required : {"index.faiss", "row2card.npy", "id_map.json", "manifest.json"}) {
+        bool listed = false;
+        for (const auto &file : rows_[row].files)
+            listed |= file.name == QLatin1String(required);
+        if (!listed) {
+            emit errorOccurred(
+                QStringLiteral("The download catalogue does not list %1 for this index. "
+                               "Publish the complete V2 package before downloading.")
+                    .arg(QLatin1String(required)));
+            return;
+        }
     }
 
     const QString cooldownKey = QStringLiteral("item-download:faiss:")
@@ -821,12 +835,20 @@ void IndexCatalog::startDownload(int row)
     dlDir_ = dirFor(rows_[row].id);
 
     QDir().mkpath(dlDir_);
+    QFile marker(dlDir_ + "/.wsdi-installing");
+    if (!marker.open(QIODevice::WriteOnly) || marker.write("incomplete\n") < 0) {
+        finishDownload(false, "Cannot mark the index download as incomplete.");
+        return;
+    }
+    marker.close();
 
     rows_[row].downloading = true;
     rows_[row].progress = 0.0;
 
     touchRow(row);
     setStatus("Downloading " + rows_[row].name + "…");
+
+    refreshCompatibility();
 
     startNextFile();
 }
@@ -840,6 +862,15 @@ void IndexCatalog::startNextFile()
     const Row &r = downloadPlan_;
 
     if (dlFile_ >= r.files.size()) {
+        const QString problem = IndexCompatibility::packageProblem(dlDir_);
+        if (!problem.isEmpty()) {
+            finishDownload(false, problem);
+            return;
+        }
+        if (!QFile::remove(dlDir_ + "/.wsdi-installing")) {
+            finishDownload(false, "Cannot finish the index installation marker.");
+            return;
+        }
         rows_[row].installedVersion = r.version;
 
         saveInstalledState();
@@ -943,8 +974,11 @@ void IndexCatalog::startNextFile()
         }
 
         const QString finalPath = dlDir_ + "/" + fe.name;
-        QFile::remove(finalPath);
-        QFile::rename(outFile_.fileName(), finalPath);
+        if ((QFile::exists(finalPath) && !QFile::remove(finalPath))
+            || !QFile::rename(outFile_.fileName(), finalPath)) {
+            finishDownload(false, "Cannot replace " + finalPath);
+            return;
+        }
 
         dlBytesBefore_ += fe.size > 0 ? fe.size : QFileInfo(finalPath).size();
         ++dlFile_;
@@ -965,6 +999,7 @@ void IndexCatalog::finishDownload(bool ok, const QString &message)
     downloadPlan_ = Row{};
     dlCooldownKey_.clear();
     dlAttemptStarted_ = false;
+    refreshCompatibility();
     setStatus(message);
     if (!ok && !pendingRefresh_)
         emit errorOccurred(message);
@@ -985,21 +1020,58 @@ void IndexCatalog::cancel()
 
 void IndexCatalog::use(int row)
 {
-    if (row < 0 || row >= rows_.size())
+    if (row < 0 || row >= rows_.size() || busy())
         return;
-
-    const QString dir = dirForRow(rows_[row]);
-
-    if (!QFile::exists(dir + "/index.faiss")) {
-        setStatus("Index files not found in " + dir);
-        emit errorOccurred("This index has no index.faiss on disk.");
+    const QString directory = dirForRow(rows_[row]);
+    const QString problem = IndexInstallPolicy::problem(directory);
+    if (!problem.isEmpty()) {
+        refreshCompatibility();
+        setStatus(problem);
+        emit errorOccurred(problem);
         return;
     }
 
-    activeId_ = rows_[row].id;
-    emit useIndexRequested(dir);
-    setStatus("Using " + rows_[row].name + ".");
+    emit useIndexRequested(directory);
+}
+
+void IndexCatalog::confirmUse(const QString &directory, bool loaded)
+{
+    for (const Row &row : rows_) {
+        if (QDir(dirForRow(row)) != QDir(directory))
+            continue;
+        activeId_ = row.id;
+        if (Config::instance().getCurIndexId() != row.id)
+            Config::instance().setCurIndexId(row.id);
+        setStatus((loaded ? QStringLiteral("Using ") : QStringLiteral("Selected ")) + row.name
+                  + (loaded ? QStringLiteral(".") : QStringLiteral(". Models are unloaded.")));
+        return;
+    }
+}
+
+void IndexCatalog::refreshCompatibility()
+{
+    QStringList names;
+    for (Row &row : rows_) {
+        const QString directory = dirForRow(row);
+        const bool installed = !row.installedVersion.isEmpty()
+                               || QFile::exists(directory + "/index.faiss");
+        row.compatibilityError = installed ? IndexInstallPolicy::problem(directory) : QString();
+        if (!row.compatibilityError.isEmpty())
+            names.append(row.name);
+    }
+    compatibilityWarning_
+        = names.isEmpty()
+              ? QString()
+              : QStringLiteral(
+                    "%1 installed index(es) need updating or repair: %2. "
+                    "Loading is blocked until a compatible, complete package is installed.")
+                    .arg(names.size())
+                    .arg(names.mid(0, 3).join(", ")
+                         + (names.size() > 3 ? QStringLiteral(" …") : QString()));
+    if (!rows_.isEmpty())
+        emit dataChanged(index(0), index(rows_.size() - 1), {CompatibilityErrorRole});
     emit stateChanged();
+    emit compatibilityChecked();
 }
 
 void IndexCatalog::removeIndex(int row)
@@ -1011,6 +1083,7 @@ void IndexCatalog::removeIndex(int row)
     rows_[row].progress = 0.0;
     saveInstalledState();
     touchRow(row);
+    refreshCompatibility();
     setStatus(rows_[row].name + " removed.");
 }
 

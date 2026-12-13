@@ -17,14 +17,25 @@ class IndexCatalog : public QAbstractListModel {
     Q_PROPERTY(bool    busy     READ busy     NOTIFY stateChanged)
     Q_PROPERTY(QString installRoot READ installRoot CONSTANT)
     Q_PROPERTY(QString activeIndexId READ activeIndexId NOTIFY stateChanged)
+    Q_PROPERTY(QString compatibilityWarning READ compatibilityWarning NOTIFY stateChanged)
 
 public:
     enum Status { NotInstalled = 0, Installed = 1, UpdateAvailable = 2 };
     Q_ENUM(Status)
 
-    enum Roles { IdRole = Qt::UserRole + 1, NameRole, DescRole, VersionRole,
-                 InstalledVersionRole, SizeTextRole, StatusRole,
-                 ProgressRole, DownloadingRole, HasRemoteRole };
+    enum Roles {
+        IdRole = Qt::UserRole + 1,
+        NameRole,
+        DescRole,
+        VersionRole,
+        InstalledVersionRole,
+        SizeTextRole,
+        StatusRole,
+        ProgressRole,
+        DownloadingRole,
+        HasRemoteRole,
+        CompatibilityErrorRole
+    };
 
     explicit IndexCatalog(QObject* parent = nullptr);
 
@@ -36,6 +47,9 @@ public:
     bool    busy()   const { return reply_ != nullptr; }
     QString installRoot() const;
     QString activeIndexId() const { return activeId_; }
+    QString compatibilityWarning() const { return compatibilityWarning_; }
+    void confirmUse(const QString &directory, bool loaded);
+    void refreshCompatibility();
 
     // Shared cache naming for the catalogue and deck builder.
     static QString manifestCachePathForEdition(const QUrl &url, const QString &edition);
@@ -64,11 +78,12 @@ signals:
     void useIndexRequested(const QString& localDir);   // -> MainWindow
     void errorOccurred(const QString& message);
     void refreshFinished();
+    void compatibilityChecked();
 
 private:
     struct FileEntry { QString name, url, sha256; qint64 size = 0; };
     struct Row {
-        QString id, name, desc, version, installedVersion;
+        QString id, name, desc, version, installedVersion, compatibilityError;
         QVector<FileEntry> files;
         qint64 totalSize = 0;
         double progress = 0.0;
@@ -124,6 +139,7 @@ private:
     bool dlAttemptStarted_ = false;
 
     QString activeId_;
+    QString compatibilityWarning_;
 
     quint64 refreshGen_ = 0;
     bool pendingRefresh_ = false;

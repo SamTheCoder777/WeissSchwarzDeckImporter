@@ -1,3 +1,4 @@
+import QtQuick.Controls.Basic as Basic
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -210,9 +211,14 @@ Rectangle {
                     color: root.text1
                     font.pixelSize: 13
                     font.bold: true
-                    elide: Text.ElideRight
+
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 80
+                    Layout.minimumWidth: 0
+
+                    wrapMode: Text.NoWrap
+                    elide: Text.ElideNone
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 10
                 }
 
                 Button {
@@ -311,20 +317,88 @@ Rectangle {
                 }
 
                 Button {
-                    text: "Export .txt"
+                    id: detectedExportButton
+                    text: "Export"
                     implicitHeight: 30
-                    onClicked: bridge.exportDeck()
+                    implicitWidth: 94
+                    onClicked: detectedExportMenu.open()
                     background: Rectangle {
                         radius: 7
-                        color: parent.down ? Qt.darker(root.accent, 1.3) : parent.hovered ? Qt.lighter(root.accent, 1.1) : root.accent
+                        color: detectedExportButton.down ? "#326db7"
+                             : detectedExportButton.hovered ? "#509cf0" : "#367ed2"
                     }
                     contentItem: Text {
-                        text: parent.text
+                        text: "Export  ▾"
                         color: "white"
-                        font.bold: true
                         font.pixelSize: 12
+                        font.bold: true
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
+                    }
+                    Basic.Menu {
+                        id: detectedExportMenu
+                        width: 196
+                        x: detectedExportButton.width - width
+                        y: detectedExportButton.height + 5
+                        padding: 5
+                        margins: 8
+                        popupType: Basic.Popup.Item
+                        background: Rectangle {
+                            color: "#282f39"
+                            border.color: "#536176"
+                            radius: 8
+                        }
+                        Basic.MenuItem {
+                            id: txtOption
+                            text: "Export as .txt"
+                            implicitHeight: 34
+                            onTriggered: Qt.callLater(function() { bridge.exportDeck(); })
+                            contentItem: Text {
+                                text: txtOption.text
+                                color: "#edf3ff"
+                                font.pixelSize: 13
+                                leftPadding: 6
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            background: Rectangle {
+                                color: txtOption.highlighted ? "#394961" : "transparent"
+                                radius: 5
+                            }
+                        }
+                        Basic.MenuItem {
+                            id: simOption
+                            text: "Export to Simulator"
+                            implicitHeight: 34
+                            onTriggered: Qt.callLater(function() { bridge.exportToSimulator(); })
+                            contentItem: Text {
+                                text: simOption.text
+                                color: "#edf3ff"
+                                font.pixelSize: 13
+                                leftPadding: 6
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            background: Rectangle {
+                                color: simOption.highlighted ? "#394961" : "transparent"
+                                radius: 5
+                            }
+                        }
+                        Basic.MenuItem {
+                            id: pngOption
+                            text: "Export as .png"
+                            implicitHeight: 34
+                            onTriggered: Qt.callLater(function() { bridge.exportDetectedPng(); })
+                            contentItem: Text {
+                                text: pngOption.text
+                                color: "#edf3ff"
+                                font.pixelSize: 13
+                                leftPadding: 6
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            background: Rectangle {
+                                color: pngOption.highlighted ? "#394961" : "transparent"
+                                radius: 5
+                            }
+                        }
                     }
                 }
             }
@@ -562,7 +636,6 @@ Rectangle {
                         Repeater {
                             model: 4
                             Rectangle {
-                                required property int index
                                 width: 32
                                 height: 28
                                 radius: 6
@@ -586,29 +659,6 @@ Rectangle {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: bridge.setQuantity(index + 1)
                                 }
-                            }
-                        }
-                        Rectangle {
-                            width: 64
-                            height: 28
-                            radius: 6
-                            opacity: bridge.isConfirmed ? 1 : 0.3
-                            color: bridge.quantity > 4 ? root.accent : customQuantityMouse.containsMouse ? "#3b424d" : "#2e3238"
-                            border.color: "#48515e"
-                            Label {
-                                anchors.centerIn: parent
-                                text: bridge.quantity > 4 ? "×" + bridge.quantity : "Custom"
-                                color: bridge.quantity > 4 ? "white" : root.text1
-                                font.pixelSize: 11
-                                font.bold: true
-                            }
-                            MouseArea {
-                                id: customQuantityMouse
-                                anchors.fill: parent
-                                enabled: bridge.isConfirmed && bridge.currentIndex >= 0
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: quantityPopup.showForSelection()
                             }
                         }
                     }
@@ -835,24 +885,20 @@ Rectangle {
                                 id: candImg
                                 anchors.fill: parent
                                 anchors.margins: 2
-
                                 fillMode: Image.PreserveAspectFit
-                                asynchronous: true
-                                cache: true
-
-                                smooth: true
-                                mipmap: false
-
                                 sourceSize: Qt.size(
                                     Math.max(1, Math.ceil(width)),
                                     Math.max(1, Math.ceil(height))
                                 )
 
+                                smooth: true
+                                mipmap: false
+                                asynchronous: true
                                 source: {
                                     var revision = cardDatabase.dataRevision;
                                     return cardDatabase.cardImageSource(deckCode);
                                 }
-
+                                cache: true
                                 visible: !delegateRoot.fetchFailed && status === Image.Ready
                             }
                             BusyIndicator {
@@ -1281,18 +1327,18 @@ Rectangle {
                                 anchors.fill: parent
                                 anchors.margins: 1
                                 fillMode: Image.PreserveAspectFit
+                                sourceSize: Qt.size(
+                                    Math.max(1, Math.ceil(width)),
+                                    Math.max(1, Math.ceil(height))
+                                )
+
+                                smooth: true
+                                mipmap: false
                                 asynchronous: true
                                 source: {
                                     var revision = cardDatabase.dataRevision;
                                     return cardDatabase.cardImageSource(modelData.cardCode);
                                 }
-                                smooth: true
-                                mipmap: false
-
-                                sourceSize: Qt.size(
-                                    Math.max(1, Math.ceil(width)),
-                                    Math.max(1, Math.ceil(height))
-                                )
                             }
                         }
                         ColumnLayout {
@@ -1914,109 +1960,6 @@ Rectangle {
                         bridge.searchFiltered(advSearchPopup.filters(), advSearchPopup.summary());
                         advSearchPopup.close();
                     }
-                }
-            }
-        }
-    }
-
-    Popup {
-        id: quantityPopup
-        parent: root.Overlay.overlay || root
-        anchors.centerIn: parent
-        popupType: Popup.Item
-        width: Math.min(280, parent.width - 24)
-        height: contentItem.implicitHeight + topPadding + bottomPadding
-        padding: 16
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        property int selectionIndex: -1
-        property string selectionLabel: ""
-
-        function showForSelection() {
-            if (!bridge.isConfirmed || bridge.currentIndex < 0)
-                return;
-            selectionIndex = bridge.currentIndex;
-            selectionLabel = bridge.confirmedText;
-            quantityInput.text = String(bridge.quantity);
-            open();
-        }
-        function acceptQuantity() {
-            if (!quantityInput.acceptableInput)
-                return;
-            if (!bridge.isConfirmed || bridge.currentIndex !== selectionIndex || bridge.confirmedText !== selectionLabel) {
-                close();
-                return;
-            }
-            bridge.setQuantity(Number(quantityInput.text));
-            close();
-        }
-        onOpened: Qt.callLater(function () {
-            if (quantityPopup.visible) {
-                quantityInput.forceActiveFocus();
-                quantityInput.selectAll();
-            }
-        })
-        Connections {
-            target: bridge
-            function onStateChanged() {
-                if (quantityPopup.visible && (!bridge.isConfirmed || bridge.currentIndex !== quantityPopup.selectionIndex || bridge.confirmedText !== quantityPopup.selectionLabel)) {
-                    quantityPopup.close();
-                }
-            }
-        }
-        background: Rectangle {
-            color: "#242a33"
-            radius: 10
-            border.color: "#4b586a"
-        }
-        contentItem: ColumnLayout {
-            spacing: 10
-            Label {
-                text: "Number of copies"
-                color: root.text1
-                font.pixelSize: 14
-                font.bold: true
-            }
-            TextField {
-                id: quantityInput
-                Layout.fillWidth: true
-                Layout.preferredHeight: 36
-                color: root.text1
-                font.pixelSize: 16
-                horizontalAlignment: Text.AlignHCenter
-                selectByMouse: true
-                inputMethodHints: Qt.ImhDigitsOnly
-                validator: IntValidator {
-                    bottom: 1
-                    top: 999
-                }
-                onAccepted: quantityPopup.acceptQuantity()
-                background: Rectangle {
-                    color: "#1b2028"
-                    radius: 6
-                    border.color: quantityInput.activeFocus ? root.accent : "#48515e"
-                }
-            }
-            Label {
-                text: "1–999 · Enter to confirm · Esc to cancel"
-                color: root.text2
-                font.pixelSize: 10
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Item {
-                    Layout.fillWidth: true
-                }
-                SmallButton {
-                    text: "Cancel"
-                    onClicked: quantityPopup.close()
-                }
-                SmallButton {
-                    text: "Apply"
-                    primary: true
-                    enabled: quantityInput.acceptableInput
-                    onClicked: quantityPopup.acceptQuantity()
                 }
             }
         }

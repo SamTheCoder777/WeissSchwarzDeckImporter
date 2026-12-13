@@ -1,17 +1,34 @@
 #include <QApplication>
+#include <QComboBox>
 #include <QQuickStyle>
 #include <QStandardPaths>
+#include <QWheelEvent>
 
 #include "src/app/MainWindow.h"
 #include "src/core/AppUpdateController.h"
 #include "src/database/LocalDatabaseUpdater.h"
 #include "src/network/NetGuard.h"
 
+// Prevent scroll wheel from modifying dropdown
+class GlobalComboWheelFilter : public QObject
+{
+protected:
+    bool eventFilter(QObject *obj, QEvent *event) override
+    {
+        if (event->type() == QEvent::Wheel && qobject_cast<QComboBox *>(obj)) {
+            event->ignore();
+            return true;
+        }
+        return QObject::eventFilter(obj, event);
+    }
+};
+
 int main(int argc, char** argv) {
     if (!AppUpdateController::allowStartup())
         return 0;
 
     QApplication app(argc, argv);
+    app.installEventFilter(new GlobalComboWheelFilter());
 
     QQuickStyle::setStyle("Fusion");
 

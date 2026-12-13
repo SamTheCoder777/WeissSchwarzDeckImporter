@@ -18,6 +18,13 @@ Rectangle {
         else deckBuilder.importDeckCode();
     }
     function exportCurrent(format) {
+        if (format === "sim") {
+            if (showingDeck)
+                deckBuilder.exportToSimulator();
+            else
+                deckBuilder.exportDetectedToSimulator(galleryController.detectedRows);
+            return;
+        }
         if (showingDeck) {
             if (format === "txt") deckBuilder.saveText();
             else if (format === "png") deckBuilder.exportImage();

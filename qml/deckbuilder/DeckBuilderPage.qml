@@ -1902,6 +1902,16 @@ Rectangle {
                 }
             }
             DarkButton {
+                text: "Export to Simulator"
+                Layout.fillWidth: true
+                enabled: !deckBuilder.exporting && !deckBuilder.editionChangePending
+                         && deckBuilder.totalCards > 0
+                onClicked: {
+                    exportMenu.close();
+                    deckBuilder.exportToSimulator();
+                }
+            }
+            DarkButton {
                 text: "Export as .png"
                 Layout.fillWidth: true
                 enabled: deckBuilder.distinctCards > 0

@@ -42,6 +42,7 @@
 #include <utility>
 
 #include "../core/Config.h"
+#include "../core/WeissSim.h"
 #include "../database/LocalCardStore.h"
 #include "../index/IndexCatalog.h"
 #include "../network/NetGuard.h"
@@ -1410,6 +1411,22 @@ bool DeckBuilderController::saveText()
     return true;
 }
 
+bool DeckBuilderController::exportToSimulator()
+{
+    if (exporting_)
+        return false;
+
+    return exportSnapshot(deckRows(), edition_, name_, "sim");
+}
+
+bool DeckBuilderController::exportDetectedToSimulator(const QVariantList &rows)
+{
+    if (exporting_)
+        return false;
+
+    return exportSnapshot(rows, edition_, QStringLiteral("Detected cards"), "sim");
+}
+
 bool DeckBuilderController::saveEntries(const QVector<DeckBuilderDeckModel::Entry> &entries,
                                         const QString &edition,
                                         const QString &deckName)
@@ -1633,6 +1650,22 @@ bool DeckBuilderController::exportSnapshot(const QVariantList &rows,
 
     if (format == "txt")
         return saveEntries(entries, edition, name);
+
+    if (format == "sim") {
+        QStringList copies;
+
+        for (const auto &entry : entries) {
+            const QString code = entry.card.value("cardCode").toString().trimmed();
+
+            for (int i = 0; i < entry.quantity; ++i)
+                copies.append(code);
+        }
+
+        return WeissSim::exportDeck(dialogParent_,
+                                    Config::instance().getWeissSimRoot(),
+                                    name,
+                                    copies);
+    }
 
     if (format == "png")
         return exportEntries(entries, name);

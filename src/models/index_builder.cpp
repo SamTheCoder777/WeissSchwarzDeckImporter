@@ -1,169 +1,135 @@
 #include "index_builder.h"
-
-#include <iostream>
-#include <stdexcept>
-#include <unordered_map>
-
-#include <faiss/IndexFlat.h>
-#include <faiss/index_io.h>
-#include <opencv2/imgcodecs.hpp>
-#include <opencv2/imgproc.hpp>
-
 #include "tcg_util.h"
-
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QUuid>
+#include <algorithm>
+#include <cctype>
+#include <faiss/IndexFlat.h>
+#include <faiss/impl/io.h>
+#include <faiss/index_io.h>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <opencv2/imgcodecs.hpp>
+#include <set>
+#include <unordered_map>
 namespace fs = std::filesystem;
-
-void IndexBuilder::create_index_batched(const std::string &image_dir,
-                                        const std::string &save_dir,
-                                        int batch_size,
-                                        bool disable_name_check,
-                                        ProgressFn progress)
-{
-    std::vector<float> all_embeddings;
-    std::vector<int> new_row2card;
-    std::vector<std::string> new_card_ids;
-    std::unordered_map<std::string, int> card_id_to_slot;
-
-    std::vector<cv::Mat> batch_images;
-    std::vector<std::string> batch_card_ids;
-
-    batch_images.reserve(batch_size);
-    batch_card_ids.reserve(batch_size);
-
-    int total = 0;
-    for (const auto &entry : fs::recursive_directory_iterator(image_dir))
-        if (entry.is_regular_file())
-            ++total;
-
-    int processed_count = 0;
-    std::cout << "Starting batch processing on: " << image_dir << "\n";
-
-    if (progress)
-        progress(QString("Starting processing on: %1 with batch size %2 (total %3 images)")
-                     .arg(image_dir)
-                     .arg(batch_size)
-                     .arg(total),
-                 -1,
-                 -1);
-
-    auto process_current_batch = [&]() {
-        if (batch_images.empty())
-            return;
-
-        std::vector<int> current_batch_slots;
-        current_batch_slots.reserve(batch_card_ids.size());
-
-        for (const auto &cid : batch_card_ids) {
-            int slot = 0;
-
-            std::smatch match;
-
-            std::string current_id = cid;
-
-            if (!disable_name_check) {
-                std::regex_search(current_id, match, set_pattern_);
-                current_id.replace(match.position(1), match.length(1), "/");
+void IndexBuilder::create_index_batched(const std::string &image_dir, const std::string &save_dir,
+                                        int batch_size, bool raw, ProgressFn progress) {
+    if (batch_size < 1)
+        throw std::invalid_argument("batch_size must be positive");
+    const fs::path source = fs::weakly_canonical(TcgUtil::path(image_dir)),
+                   target = fs::absolute(TcgUtil::path(save_dir)).lexically_normal();
+    if (!fs::is_directory(source))
+        throw std::runtime_error("Image directory does not exist");
+    auto relative = target.lexically_relative(source);
+    if (relative.empty() || (relative.begin() != relative.end() && *relative.begin() != ".."))
+        throw std::runtime_error("Output must be outside gallery");
+    if (fs::exists(target) && (!fs::is_directory(target) || !fs::is_empty(target)))
+        throw std::runtime_error("Choose a new or empty output directory");
+    std::vector<fs::path> paths;
+    const std::set<std::string> extensions{".png", ".jpg", ".jpeg", ".webp", ".bmp"};
+    for (const auto &entry : fs::recursive_directory_iterator(source))
+        if (entry.is_regular_file()) {
+            auto e = TcgUtil::utf8(entry.path().extension());
+            std::transform(e.begin(), e.end(), e.begin(),
+                           [](unsigned char c) { return char(std::tolower(c)); });
+            if (extensions.count(e))
+                paths.push_back(entry.path());
+        }
+    std::sort(paths.begin(), paths.end(), [&](const auto &a, const auto &b) {
+        return a.lexically_relative(source).generic_u8string() <
+               b.lexically_relative(source).generic_u8string();
+    });
+    if (paths.size() > size_t(std::numeric_limits<int>::max()))
+        throw std::runtime_error("Too many images");
+    fs::create_directories(target.parent_path());
+    auto temp =
+        target.parent_path() / (TcgUtil::utf8(target.filename()) + ".building-" +
+                                QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString());
+    fs::create_directory(temp);
+    const QRegularExpression pattern(QStringLiteral("^\\w+-\\w+-.+$"),
+                                     QRegularExpression::UseUnicodePropertiesOption);
+    faiss::IndexFlatIP index(core_.out_dim());
+    std::vector<int> mapping;
+    std::vector<std::string> cards;
+    std::unordered_map<std::string, int> cardSlots;
+    int processed = 0, visited = 0;
+    try {
+        for (const auto &path : paths) {
+            if (cancelRequested_.load())
+                throw std::runtime_error("Cancelled by user");
+            ++visited;
+            QString cid = TcgUtil::qs(TcgUtil::utf8(path.stem()));
+            if (!raw) {
+                if (!pattern.match(cid).hasMatch())
+                    continue;
+                cid.replace(cid.indexOf('-'), 1, "/");
             }
 
-            auto it = card_id_to_slot.find(current_id);
-            if (it == card_id_to_slot.end()) {
-                slot = static_cast<int>(new_card_ids.size());
-                card_id_to_slot[current_id] = slot;
-                new_card_ids.push_back(current_id);
-            } else {
+            QFile file(TcgUtil::qs(TcgUtil::utf8(path)));
+            if (!file.open(QIODevice::ReadOnly))
+                throw std::runtime_error("Cannot read " + TcgUtil::utf8(path));
+            auto bytes = file.readAll();
+            std::vector<uchar> encoded(bytes.begin(), bytes.end());
+            auto image = cv::imdecode(encoded, cv::IMREAD_COLOR | cv::IMREAD_IGNORE_ORIENTATION);
+            if (image.empty())
+                throw std::runtime_error("Cannot decode " + TcgUtil::utf8(path));
+            auto vectors = core_.embed_gallery_regions(image);
+            if (vectors.empty() || vectors.size() % size_t(core_.out_dim()))
+                throw std::runtime_error("Invalid region embedding buffer");
+            const std::string id = cid.toUtf8().toStdString();
+            int slot;
+            auto it = cardSlots.find(id);
+            if (it == cardSlots.end()) {
+                slot = int(cards.size());
+                cards.push_back(id);
+                cardSlots[id] = slot;
+            } else
                 slot = it->second;
-            }
-            current_batch_slots.push_back(slot);
+            const auto rows = vectors.size() / size_t(core_.out_dim());
+            index.add(rows, vectors.data());
+            mapping.insert(mapping.end(), rows, slot);
+            ++processed;
+            if (progress && (processed % batch_size == 0 || visited == int(paths.size())))
+                progress(QString("Encoded %1 images (%2 region vectors)")
+                             .arg(processed)
+                             .arg(index.ntotal),
+                         visited, int(paths.size()));
         }
-
-        std::vector<float> batch_vecs = core_.embed_batch(batch_images);
-
-        all_embeddings.insert(all_embeddings.end(), batch_vecs.begin(), batch_vecs.end());
-        new_row2card.insert(new_row2card.end(),
-                            current_batch_slots.begin(),
-                            current_batch_slots.end());
-
-        processed_count += batch_images.size();
-        if (progress)
-            progress(QString("Processed %1 images out of %2").arg(processed_count).arg(total),
-                     processed_count,
-                     total);
-
-        batch_images.clear();
-        batch_card_ids.clear();
-    };
-
-    // pre check if the folder contains correct file names
-    if (!disable_name_check) {
-        for (const auto &entry : fs::recursive_directory_iterator(image_dir)) {
-            if (!entry.is_regular_file())
-                continue;
-
-            std::string filepath = entry.path().string();
-            std::string card_id = entry.path().stem().string();
-
-            std::smatch match;
-
-            if (!std::regex_search(card_id, match, set_pattern_)) {
-                throw std::runtime_error(filepath + " does not match the required pattern");
-            }
-        }
-    }
-
-    for (const auto &entry : fs::recursive_directory_iterator(image_dir)) {
-        if (cancelRequested_)
+        if (cancelRequested_.load())
             throw std::runtime_error("Cancelled by user");
+        if (index.ntotal == 0)
+            throw std::runtime_error("No valid images to index");
 
-        if (!entry.is_regular_file())
-            continue;
-
-        std::string filepath = entry.path().string();
-        std::string card_id = entry.path().stem().string();
-
-        cv::Mat img = cv::imread(filepath, cv::IMREAD_COLOR);
-        if (img.empty())
-            continue;
-
-        batch_images.push_back(img);
-        batch_card_ids.push_back(card_id);
-
-        if (batch_images.size() >= batch_size) {
-            process_current_batch();
-            if (cancelRequested_)
-                throw std::runtime_error("Cancelled");
+        auto file = TcgUtil::open_binary(TcgUtil::utf8(temp / "index.faiss"), true);
+        {
+            faiss::FileIOWriter writer(file.get());
+            faiss::write_index(&index, &writer);
         }
+        if (std::fflush(file.get()) != 0 || std::ferror(file.get()))
+            throw std::runtime_error("Failed writing index.faiss");
+        if (std::fclose(file.release()) != 0)
+            throw std::runtime_error("Failed closing index.faiss");
+        TcgUtil::write_npy_int(TcgUtil::utf8(temp / "row2card.npy"), mapping);
+        TcgUtil::write_json_string_array(TcgUtil::utf8(temp / "id_map.json"), cards);
+        auto manifest = core_.contract();
+        manifest["rows"] = double(index.ntotal);
+        manifest["cards"] = int(cards.size());
+        manifest["images"] = processed;
+        manifest["index_type"] = "flat";
+        manifest["id_policy"] = raw ? "raw_stem" : "first_hyphen_to_slash";
+        TcgUtil::write_json(TcgUtil::utf8(temp / "manifest.json"), QJsonDocument(manifest));
+        if (fs::exists(target))
+            fs::remove(target);
+        fs::rename(temp, target);
+        if (progress)
+            progress(
+                QString("Created FlatIP: %1 cards, %2 vectors").arg(cards.size()).arg(index.ntotal),
+                int(paths.size()), int(paths.size()));
+    } catch (...) {
+        fs::remove_all(temp);
+        throw;
     }
-
-    process_current_batch();
-
-    if (all_embeddings.empty()) {
-        throw std::runtime_error("No valid images found or embedded.");
-    }
-
-    int out_dim = core_.out_dim();
-
-    std::cout << "Building FAISS IndexFlatIP (dim=" << out_dim << ")...\n";
-
-    faiss::IndexFlatIP new_index(out_dim);
-    new_index.add(processed_count, all_embeddings.data());
-
-    fs::create_directories(save_dir);
-    std::string faiss_path = save_dir + "/index.faiss";
-    std::string npy_path = save_dir + "/row2card.npy";
-    std::string json_path = save_dir + "/id_map.json";
-
-    faiss::write_index(&new_index, faiss_path.c_str());
-    TcgUtil::write_npy_int(npy_path, new_row2card);
-    TcgUtil::write_json_string_array(json_path, new_card_ids);
-
-    // auto new_index =
-    // std::unique_ptr<faiss::Index>(faiss::read_index(faiss_path.c_str()));
-
-    // core_->ReloadIndex(std::move(new_index),
-    //                     std::move(new_row2card),
-    //                     std::move(new_card_ids));
-
-    std::cout << "Successfully created batched index!\n";
-    if (progress)
-        progress(QString("Successfully created batched index!"), processed_count, total);
 }

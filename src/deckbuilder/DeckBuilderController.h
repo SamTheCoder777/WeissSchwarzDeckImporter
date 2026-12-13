@@ -138,10 +138,12 @@ public:
     Q_INVOKABLE QString imageSource(const QString &picture) const;
 
     Q_INVOKABLE bool saveText();
-    Q_INVOKABLE void openText();
+    Q_INVOKABLE void openText();    
     Q_INVOKABLE void newDeck();
     Q_INVOKABLE void renameDeck();
     Q_INVOKABLE void exportImage();
+    Q_INVOKABLE bool exportToSimulator();
+    Q_INVOKABLE bool exportDetectedToSimulator(const QVariantList &rows);
     Q_INVOKABLE void copyDeckCode();
     Q_INVOKABLE void importDeckCode();
     Q_INVOKABLE void cancelExport();

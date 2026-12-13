@@ -31,12 +31,16 @@
 #include <QDesktopServices>
 #include <QLocale>
 #include <QPropertyAnimation>
+#include <QScopedValueRollback>
 #include <QUrl>
 #include <QVariantAnimation>
 
 #include "../core/AppUpdateController.h"
 #include "../core/Config.h"
+#include "../core/IdentifierModelPolicy.h"
+#include "../core/WeissSim.h"
 #include "../network/NetGuard.h"
+#include "ModelDownloadDialog.h"
 
 SettingsPage::SettingsPage(ModelService *models,
                            SeriesRepository *seriesRepository,
@@ -51,6 +55,12 @@ SettingsPage::SettingsPage(ModelService *models,
 {
     appUpdater_ = new AppUpdateController(this);
     buildUi();
+
+    connect(models_,
+            &ModelService::identifierUpgradeRequired,
+            this,
+            &SettingsPage::showIdentifierUpgradeWarning,
+            Qt::QueuedConnection);
 }
 
 void SettingsPage::buildUi()
@@ -375,56 +385,85 @@ void SettingsPage::buildUi()
     modelForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     modelOuter->addLayout(modelForm);
 
-    auto browseRow = [this, modelForm, modelGroup](QLineEdit*& edit, const QString& label, bool dir) {
+    identifierVariant_ = new QComboBox(modelGroup);
+    identifierVariant_->setMinimumHeight(36);
+    identifierVariant_->addItem("INT8 — approximately 300 MB", QStringLiteral("int8"));
+    identifierVariant_->addItem("FP32 — approximately 1.2 GB", QStringLiteral("fp32"));
+    identifierVariant_->addItem("Custom file…", QStringLiteral("custom"));
+    modelForm->addRow("Identifier version", identifierVariant_);
+
+    connect(identifierVariant_, &QComboBox::activated, this, &SettingsPage::selectIdentifierVariant);
+
+    auto browseRow = [this, modelForm, modelGroup](QLineEdit *&edit, const QString &label) {
         edit = new QLineEdit(modelGroup);
+        edit->setReadOnly(true);
         edit->setMinimumHeight(36);
 
-        auto* btn = new QPushButton("Browse", modelGroup);
-        btn->setObjectName("actionGhost");
-        btn->setCursor(Qt::PointingHandCursor);
-        btn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        btn->setMinimumHeight(36);
+        auto *button = new QPushButton("Browse", modelGroup);
+        button->setObjectName("actionGhost");
+        button->setCursor(Qt::PointingHandCursor);
+        button->setMinimumHeight(36);
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
-        auto* row = new QHBoxLayout;
+        auto *row = new QHBoxLayout;
         row->setSpacing(8);
         row->setContentsMargins(0, 0, 0, 0);
         row->addWidget(edit);
-        row->addWidget(btn);
+        row->addWidget(button);
         modelForm->addRow(label, row);
 
-        connect(btn, &QPushButton::clicked, this, [this, edit, dir] {
-            QString p = dir ? QFileDialog::getExistingDirectory(this, "Select folder")
-                            : QFileDialog::getOpenFileName(this, "Select file");
-
-            if (p.isEmpty())
+        connect(button, &QPushButton::clicked, this, [this, edit] {
+            if (!canChangeModelSelection())
                 return;
 
-            QDir appDir(QCoreApplication::applicationDirPath());
-            QString canonicalPath = QDir(p).canonicalPath();
+            const QString path
+                = QFileDialog::getOpenFileName(this,
+                                               "Choose ONNX model",
+                                               {},
+                                               "ONNX models (*.onnx);;All files (*)");
+            if (path.isEmpty())
+                return;
 
-            if (canonicalPath.startsWith(appDir.canonicalPath())) {
-                edit->setText(appDir.relativeFilePath(canonicalPath));
-            } else {
-                edit->setText(p);
+            if (!ModelDownloadDialog::modelAvailable(path)) {
+                QMessageBox::warning(this,
+                                     "Recognition models",
+                                     "Choose a readable, nonempty model file.");
+                return;
             }
+
+            if (edit == onnxEdit_ && !IdentifierModelPolicy::isV2(path)) {
+                showIdentifierUpgradeWarning(IdentifierModelPolicy::upgradeMessage());
+                return;
+            }
+
+            const QString absolute = ModelDownloadDialog::absolutePath(path);
+            if (edit == onnxEdit_)
+                Config::instance().setCurModelPath(absolute);
+            else
+                Config::instance().setCurYoloModelPath(absolute);
+
+            updateModelPaths();
+            modelStatus_->setText(
+                "Model selected. Click Load models to use it now, or restart the app.");
         });
     };
-    browseRow(onnxEdit_, "Card Identifier", false);
-    browseRow(yoloEdit_, "Card Detector", false);
 
-    bool modelPathLoaded = !Config::instance().getCurModelPath().isNull()
-                        && !Config::instance().getCurModelPath().isEmpty();
-    onnxEdit_->setText(modelPathLoaded ? Config::instance().getCurModelPath() : "");
-    onnxEdit_->setReadOnly(true);
-    bool yoloModelPathLoaded = !Config::instance().getCurYoloModelPath().isNull()
-                            && !Config::instance().getCurYoloModelPath().isEmpty();
-    yoloEdit_->setText(yoloModelPathLoaded ? Config::instance().getCurYoloModelPath() : "");
-    yoloEdit_->setReadOnly(true);
+    browseRow(onnxEdit_, "Card Identifier");
+    browseRow(yoloEdit_, "Card Detector");
+
+    updateModelPaths();
+
+    const bool modelPathLoaded = ModelDownloadDialog::modelAvailable(
+        Config::instance().getCurModelPath());
+    const bool yoloModelPathLoaded = ModelDownloadDialog::modelAvailable(
+        Config::instance().getCurYoloModelPath());
 
     if (modelPathLoaded && yoloModelPathLoaded && Config::instance().getLoadModelsOnStartup()) {
         QTimer::singleShot(0, this, [this] {
-            if (Config::instance().getLoadModelsOnStartup() && !models_->isLoading()
-                && !models_->tcgCore()) {
+            if (Config::instance().getLoadModelsOnStartup()
+                && ModelDownloadDialog::modelAvailable(Config::instance().getCurModelPath())
+                && ModelDownloadDialog::modelAvailable(Config::instance().getCurYoloModelPath())
+                && !models_->isLoading() && !models_->busy() && !models_->tcgCore()) {
                 models_->load(true);
             }
         });
@@ -453,6 +492,32 @@ void SettingsPage::buildUi()
     auto* loadBtnRow = new QHBoxLayout();
     loadBtnRow->setContentsMargins(0, 4, 0, 0);
     loadBtnRow->addWidget(loadBtn);
+    auto *manageModels = new QPushButton("Manage model downloads…", modelGroup);
+    manageModels->setObjectName("actionGhost");
+    manageModels->setCursor(Qt::PointingHandCursor);
+    manageModels->setMinimumHeight(36);
+    loadBtnRow->addWidget(manageModels);
+
+    connect(manageModels, &QPushButton::clicked, this, [this] { openModelDownloads(); });
+    auto *unloadModels = new QPushButton("Unload models", modelGroup);
+    unloadModels->setObjectName("actionGhost");
+    unloadModels->setCursor(Qt::PointingHandCursor);
+    unloadModels->setMinimumHeight(36);
+    loadBtnRow->addWidget(unloadModels);
+
+    const auto updateUnloadButton = [this, unloadModels] {
+        unloadModels->setEnabled(models_->isLoaded() && !models_->isLoading() && !models_->busy());
+    };
+    connect(models_, &ModelService::loadedChanged, this, updateUnloadButton);
+    connect(models_, &ModelService::busyChanged, this, updateUnloadButton);
+    connect(unloadModels, &QPushButton::clicked, this, [this] {
+        if (!models_->unload())
+            QMessageBox::information(this,
+                                     "Unload models",
+                                     "Finish the current model operation and try again.");
+    });
+    updateUnloadButton();
+
     loadBtnRow->addStretch(1);
     modelOuter->addLayout(loadBtnRow);
 
@@ -497,20 +562,43 @@ void SettingsPage::buildUi()
     HDlLinks->setContentsMargins(0, 0, 0, 0);
     HDlLinks->setAlignment(Qt::AlignLeft);
 
-    modelOuter->addLayout(HDlLinks);
+    // Remove model download links
+    //modelOuter->addLayout(HDlLinks);
 
     outer->addWidget(modelGroup);
 
-    connect(loadBtn, &QPushButton::clicked, this, [this]{
-        if(models_->isLoading()) return;
-        try{
-            models_->load(onnxEdit_->text(),
-                          yoloEdit_->text(),
+    outer->addWidget(
+        WeissSim::settingsRow(this, Config::instance().getWeissSimRoot(), [](QString path) {
+            Config::instance().setWeissSimRoot(path);
+        }));
+
+    connect(loadBtn, &QPushButton::clicked, this, [this] {
+        if (!canChangeModelSelection())
+            return;
+
+        const QString identifier = onnxEdit_->text();
+        const QString detector = yoloEdit_->text();
+
+        const bool needsUpgrade = !identifier.isEmpty() && !IdentifierModelPolicy::isV2(identifier);
+
+        if (!needsUpgrade
+            && (!ModelDownloadDialog::modelAvailable(identifier)
+                || !ModelDownloadDialog::modelAvailable(detector))) {
+            QMessageBox::information(
+                this,
+                "Recognition models",
+                "Choose both model files or open Manage model downloads first.");
+            return;
+        }
+
+        try {
+            models_->load(identifier,
+                          detector,
                           Config::instance().getModelNative(),
                           Config::instance().getModelImgSize(),
                           false);
-        }catch(const std::exception& e){
-            QMessageBox::critical(this, "Error Loading Model", QString::fromStdString(e.what()));
+        } catch (const std::exception &error) {
+            QMessageBox::critical(this, "Error Loading Model", QString::fromStdString(error.what()));
         }
     });
 
@@ -520,10 +608,10 @@ void SettingsPage::buildUi()
     });
 
     connect(models_, &ModelService::loaded, this, [this](bool ok, const QString &message) {
-        if(!ok){
-            QMessageBox::critical(this, "Model Service Error", message);
+        if (!ok && !message.isEmpty()) {
+            modelStatus_->setTextFormat(Qt::PlainText);
+            modelStatus_->setText(message);
         }
-        qDebug()<<message;
     });
 
     // Index settings
@@ -1011,6 +1099,146 @@ void SettingsPage::buildUi()
     outer->addStretch(1);
 }
 
+bool SettingsPage::canChangeModelSelection()
+{
+    if (!models_->isLoading() && !models_->busy())
+        return true;
+
+    QMessageBox::information(this,
+                             "Recognition models",
+                             "Wait for the current model operation to finish.");
+    updateModelPaths();
+    return false;
+}
+
+void SettingsPage::selectIdentifierVariant(int index)
+{
+    if (!canChangeModelSelection())
+        return;
+
+    const QString kind = identifierVariant_->itemData(index).toString();
+    if (kind == QStringLiteral("custom")) {
+        const QString path = QFileDialog::getOpenFileName(this,
+                                                          "Choose card identifier",
+                                                          {},
+                                                          "ONNX models (*.onnx);;All files (*)");
+        if (path.isEmpty()) {
+            updateModelPaths();
+            return;
+        }
+        if (!ModelDownloadDialog::modelAvailable(path)) {
+            QMessageBox::warning(this,
+                                 "Recognition models",
+                                 "Choose a readable, nonempty model file.");
+            updateModelPaths();
+            return;
+        }
+
+        if (!IdentifierModelPolicy::isV2(path)) {
+            showIdentifierUpgradeWarning(IdentifierModelPolicy::upgradeMessage());
+            updateModelPaths();
+            return;
+        }
+
+        Config::instance().setCurModelPath(ModelDownloadDialog::absolutePath(path));
+    } else {
+        const QString path = ModelDownloadDialog::identifierPath(kind);
+        if (!ModelDownloadDialog::modelAvailable(path)) {
+            openModelDownloads(kind);
+            return;
+        }
+        Config::instance().setCurModelPath(path);
+    }
+
+    updateModelPaths();
+    modelStatus_->setText("Model selected. Click Load models to use it now, or restart the app.");
+}
+
+void SettingsPage::showIdentifierUpgradeWarning(const QString &message)
+{
+    if (modelManagerOpen_)
+        return;
+
+    if (modelUpgradeWarning_) {
+        modelUpgradeWarning_->raise();
+        modelUpgradeWarning_->activateWindow();
+        return;
+    }
+
+    auto *warning = new QMessageBox(QMessageBox::Warning,
+                                    "V2 identifier required",
+                                    message,
+                                    QMessageBox::NoButton,
+                                    window());
+
+    warning->setAttribute(Qt::WA_DeleteOnClose);
+    warning->setTextFormat(Qt::PlainText);
+    warning->setInformativeText("Open Settings → Manage model downloads and download "
+                                "an FP32 or INT8 V2 identifier. You can open the manager below.");
+
+    auto *openManager = warning->addButton("Open model manager", QMessageBox::AcceptRole);
+
+    warning->addButton(QMessageBox::Cancel);
+    warning->setDefaultButton(openManager);
+    warning->setEscapeButton(QMessageBox::Cancel);
+    modelUpgradeWarning_ = warning;
+
+    connect(warning, &QDialog::finished, this, [this, warning, openManager](int) {
+        const bool requested = warning->clickedButton() == openManager;
+        modelUpgradeWarning_.clear();
+
+        if (requested && !modelManagerOpen_) {
+            modelManagerOpen_ = true;
+            QTimer::singleShot(0, this, [this] {
+                modelManagerOpen_ = false;
+                openModelDownloads();
+            });
+        }
+    });
+
+    warning->open();
+}
+
+void SettingsPage::openModelDownloads(const QString &initialKind)
+{
+    if (modelManagerOpen_)
+        return;
+
+    if (!canChangeModelSelection())
+        return;
+
+    const QScopedValueRollback<bool> managing(modelManagerOpen_, true);
+
+    if (modelUpgradeWarning_) {
+        auto *warning = modelUpgradeWarning_.data();
+        modelUpgradeWarning_.clear();
+        warning->reject();
+    }
+
+    ModelDownloadDialog dialog(window(), initialKind);
+    const bool selected = dialog.exec() == QDialog::Accepted;
+
+    updateModelPaths();
+
+    if (selected) {
+        modelStatus_->setText("Model selected. Retry Load models or open/paste your image again.");
+    }
+}
+
+void SettingsPage::updateModelPaths()
+{
+    const auto &config = Config::instance();
+    onnxEdit_->setText(config.getCurModelPath());
+    yoloEdit_->setText(config.getCurYoloModelPath());
+
+    if (identifierVariant_) {
+        const QSignalBlocker blocker(identifierVariant_);
+        const QString kind = ModelDownloadDialog::identifierKind(config.getCurModelPath());
+        const int index = identifierVariant_->findData(kind);
+        identifierVariant_->setCurrentIndex(index >= 0 ? index : 0);
+    }
+}
+
 QWidget *SettingsPage::buildDatasetRow(Region region, QWidget *parent)
 {
     auto *row = new QFrame(parent);
@@ -1158,18 +1386,6 @@ void SettingsPage::setAppUpdate(bool available, const QString &tag, const QDateT
         appUpdateAvailable_ = available;
         emit appUpdateStateChanged(available);
     }
-}
-
-void SettingsPage::updateModelPaths()
-{
-    bool modelPathLoaded = !Config::instance().getCurModelPath().isNull()
-                           && !Config::instance().getCurModelPath().isEmpty();
-    onnxEdit_->setText(modelPathLoaded ? Config::instance().getCurModelPath() : "");
-    onnxEdit_->setReadOnly(true);
-    bool yoloModelPathLoaded = !Config::instance().getCurYoloModelPath().isNull()
-                               && !Config::instance().getCurYoloModelPath().isEmpty();
-    yoloEdit_->setText(yoloModelPathLoaded ? Config::instance().getCurYoloModelPath() : "");
-    yoloEdit_->setReadOnly(true);
 }
 
 void SettingsPage::updateLocalDatabaseCheckButton()

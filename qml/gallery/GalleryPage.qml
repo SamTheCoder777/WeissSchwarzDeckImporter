@@ -1,3 +1,4 @@
+import QtQuick.Controls.Basic as Basic
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
@@ -328,19 +329,88 @@ Item {
                         }
 
                         Button {
-                            text: "Export .txt"
-                            onClicked: bridge.exportDeck()
+                            id: detectedExportButton
+                            text: "Export"
+                            implicitHeight: 30
+                            implicitWidth: 94
+                            onClicked: detectedExportMenu.open()
                             background: Rectangle {
                                 radius: 7
-                                color: parent.down ? "#3a7fd0" : parent.hovered ? "#5aa8ff" : "#4d9dff"
+                                color: detectedExportButton.down ? "#326db7"
+                                     : detectedExportButton.hovered ? "#509cf0" : "#367ed2"
                             }
                             contentItem: Text {
-                                text: parent.text
+                                text: "Export  ▾"
                                 color: "white"
+                                font.pixelSize: 12
                                 font.bold: true
-                                font.pixelSize: 13
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
+                            }
+                            Basic.Menu {
+                                id: detectedExportMenu
+                                width: 196
+                                x: detectedExportButton.width - width
+                                y: detectedExportButton.height + 5
+                                padding: 5
+                                margins: 8
+                                popupType: Basic.Popup.Item
+                                background: Rectangle {
+                                    color: "#282f39"
+                                    border.color: "#536176"
+                                    radius: 8
+                                }
+                                Basic.MenuItem {
+                                    id: txtOption
+                                    text: "Export as .txt"
+                                    implicitHeight: 34
+                                    onTriggered: Qt.callLater(function() { bridge.exportDeck(); })
+                                    contentItem: Text {
+                                        text: txtOption.text
+                                        color: "#edf3ff"
+                                        font.pixelSize: 13
+                                        leftPadding: 6
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                    background: Rectangle {
+                                        color: txtOption.highlighted ? "#394961" : "transparent"
+                                        radius: 5
+                                    }
+                                }
+                                Basic.MenuItem {
+                                    id: simOption
+                                    text: "Export to Simulator"
+                                    implicitHeight: 34
+                                    onTriggered: Qt.callLater(function() { bridge.exportToSimulator(); })
+                                    contentItem: Text {
+                                        text: simOption.text
+                                        color: "#edf3ff"
+                                        font.pixelSize: 13
+                                        leftPadding: 6
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                    background: Rectangle {
+                                        color: simOption.highlighted ? "#394961" : "transparent"
+                                        radius: 5
+                                    }
+                                }
+                                Basic.MenuItem {
+                                    id: pngOption
+                                    text: "Export as .png"
+                                    implicitHeight: 34
+                                    onTriggered: Qt.callLater(function() { bridge.exportDetectedPng(); })
+                                    contentItem: Text {
+                                        text: pngOption.text
+                                        color: "#edf3ff"
+                                        font.pixelSize: 13
+                                        leftPadding: 6
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                    background: Rectangle {
+                                        color: pngOption.highlighted ? "#394961" : "transparent"
+                                        radius: 5
+                                    }
+                                }
                             }
                         }
                     }

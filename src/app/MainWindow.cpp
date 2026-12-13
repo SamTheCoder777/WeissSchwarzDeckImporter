@@ -4,6 +4,7 @@
 #include "../cardsIndex/SeriesCatalog.h"
 #include "../cardsIndex/SeriesRepository.h"
 #include "../core/Config.h"
+#include "../core/WeissSim.h"
 #include "../database/DatabaseUtil.h"
 #include "../deckbuilder/DeckBuilderController.h"
 #include "../deckbuilder/DeckBuilderPage.h"
@@ -16,6 +17,7 @@
 #include "../models/tcg_infer.h"
 #include "../retrieval/CardDetector.h"
 #include "../services/ModelService.h"
+#include "../settings/ModelDownloadDialog.h"
 #include "../settings/SettingsPage.h"
 #include "../viewmodels/Models.h"
 #include "../viewmodels/UiBridge.h"
@@ -98,6 +100,24 @@ MainWindow::MainWindow(QWidget *parent)
 
     const QString deckDatabasePath = QCoreApplication::applicationDirPath() + "/weiss-db.sqlite";
     deckController_ = new DeckBuilderController(deckDatabasePath, this);
+
+    connect(detection_, &DetectionPage::detectedPngReady, this, [this](const QVariantList &rows) {
+        if (deckController_->exporting() || deckController_->editionChangePending()) {
+            QMessageBox::information(this, "PNG export", "Finish the current deck operation first.");
+            return;
+        }
+
+        const QString edition = Config::instance().getCurDetectLocaleMode()
+                                        == Config::DetectLocaleMode::EN
+                                    ? QStringLiteral("en")
+                                    : QStringLiteral("jp");
+
+        deckController_->exportSnapshot(rows,
+                                        edition,
+                                        QStringLiteral("Detected cards"),
+                                        QStringLiteral("png"));
+    });
+
     gallery_ = new GalleryPage(dbUtil_, selModel_, bridge_, deckController_, this);
 
     indexGen_ = new IndexGenerationPage(models_, this);
@@ -185,6 +205,7 @@ void MainWindow::buildSidebar()
     sideBar->addSeparator();
     sideBar->addWidget(topSpacer);
     settingsAction_ = addPage(QIcon(":/icon/settings.svg"), "Settings", 1);
+    WeissSim::setSettingsAction(settingsAction_);
     aDetect->setChecked(true);
     auto updateCardIndexesVisibility = [this, cardsAction, aDetect] {
         const bool useEncore = dbUtil_->cardDataSource() == QStringLiteral("encore");
@@ -241,346 +262,23 @@ void MainWindow::updateSettingsDot()
 
 void MainWindow::checkFirstLaunch()
 {
-    QBitArray modelNotDownloaded(2);
-
-    modelNotDownloaded[0] = Config::instance().getCurModelPath().isEmpty();
-    modelNotDownloaded[1] = Config::instance().getCurYoloModelPath().isEmpty();
-
-    if (modelNotDownloaded.count(true) > 0) {
-        showModelSetupDialog(this, modelNotDownloaded);
-    }
-}
-
-static void setStatus(QLabel *l, const QString &text, const char *state)
-{
-    if (!l)
-        return;
-    l->setText(text);
-    l->setProperty("state", state);
-    l->style()->unpolish(l);
-    l->style()->polish(l);
-}
-
-static ModelRow addModelCard(QVBoxLayout *parent,
-                             const QString &title,
-                             const QString &desc,
-                             bool missing)
-{
-    auto *card = new QFrame;
-    card->setObjectName("sectionCard");
-    auto *grid = new QGridLayout(card);
-    grid->setContentsMargins(18, 16, 18, 16);
-    grid->setVerticalSpacing(10);
-
-    auto *t = new QLabel(title);
-    t->setObjectName("cardTitle");
-
-    auto *d = new QLabel(desc);
-    d->setObjectName("modelDesc");
-    d->setWordWrap(true);
-
-    auto *s = new QLabel;
-    s->setObjectName("status");
-    if (missing)
-        setStatus(s, "Not downloaded", "missing");
-    else
-        setStatus(s, "Ready", "ready");
-
-    auto *bar = new QProgressBar;
-    bar->setRange(0, 100);
-    bar->setTextVisible(false);
-    bar->hide();
-
-    grid->addWidget(t, 0, 0);
-    grid->addWidget(s, 0, 1, Qt::AlignRight);
-    grid->addWidget(d, 1, 0, 1, 2);
-    grid->addWidget(bar, 2, 0, 1, 2);
-    parent->addWidget(card);
-    return {bar, s};
-}
-
-void MainWindow::showModelSetupDialog(QWidget *parent, QBitArray modelNotDownloaded)
-{
-    QDialog dlg(parent);
-    dlg.setWindowTitle("Set up models");
-    dlg.setWindowFlag(Qt::WindowContextHelpButtonHint, false);
-    dlg.setMinimumSize(560, 460);
-    dlg.resize(620, 500);
-
-    auto *v = new QVBoxLayout(&dlg);
-    v->setContentsMargins(32, 28, 32, 24);
-    v->setSpacing(14);
-
-    auto *heading = new QLabel("Welcome");
-    heading->setObjectName("pageTitle");
-
-    auto *sub = new QLabel("To identify cards, the app needs two recognition models. "
-                           "Download them once and you're ready to go.");
-    sub->setObjectName("setupSub");
-    sub->setWordWrap(true);
-
-    auto *hint = new QLabel("Also follow this "
-                            "<a "
-                            "href=\"https://github.com/SamTheCoder777/WeissSchwarzDeckImporter/"
-                            "blob/main/QUICKSTART.md\" style=\"color:#4aa3ff; "
-                            "text-decoration:none;\">quick guide</a> "
-                            "to learn how to use the app");
-    hint->setObjectName("setupHint");
-    hint->setTextFormat(Qt::RichText);
-    hint->setOpenExternalLinks(true);
-    hint->setWordWrap(true);
-    hint->setTextInteractionFlags(Qt::TextBrowserInteraction);
-
-    auto *doneLabel = new QLabel(
-        "Done setting up the models! Now you are ready to start detecting decks.<br><br><br>"
-        "Go to this "
-        "<a "
-        "href=\"https://github.com/SamTheCoder777/WeissSchwarzDeckImporter/blob/main/"
-        "QUICKSTART.md\" style=\"color:#4aa3ff; "
-        "text-decoration:none;\">quick start page</a> "
-        "to learn how to use the app.");
-    doneLabel->setObjectName("setupSub");
-    doneLabel->setTextFormat(Qt::RichText);
-    doneLabel->setOpenExternalLinks(true);
-    doneLabel->setWordWrap(true);
-    doneLabel->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    doneLabel->hide();
-
-    v->addWidget(heading);
-    v->addWidget(sub);
-    v->addWidget(hint);
-    v->addSpacing(8);
-
-    auto *cardsBox = new QWidget;
-    auto *cardsLayout = new QVBoxLayout(cardsBox);
-    cardsLayout->setContentsMargins(0, 0, 0, 0);
-    cardsLayout->setSpacing(14);
-
-    ModelRow idRow = addModelCard(cardsLayout,
-                                  "Card identifier",
-                                  "Matches a card image to the right card.",
-                                  modelNotDownloaded[0]);
-    ModelRow detRow = addModelCard(cardsLayout,
-                                   "Card detector",
-                                   "Finds card locations in your photos.",
-                                   modelNotDownloaded[1]);
-    v->addWidget(cardsBox);
-    v->addStretch();
-    v->addWidget(doneLabel);
-    v->addStretch();
-
-    auto *buttons = new QHBoxLayout;
-    auto *later = new QPushButton("Later");
-    later->setObjectName("actionGhost");
-    auto *btn = new QPushButton("Download && set up");
-    btn->setObjectName("actionAccent");
-    btn->setDefault(true);
-    buttons->addStretch();
-    buttons->addWidget(later);
-    buttons->addWidget(btn);
-    v->addLayout(buttons);
-
-    bool done = false;
-
-    auto onDone = [&] {
-        done = true;
-        heading->hide();
-        sub->hide();
-        hint->hide();
-        cardsBox->hide();
-        later->hide();
-
-        doneLabel->show();
-        btn->setText("Start detecting");
-        btn->setEnabled(true);
-
-        dlg.setMinimumSize(480, 260);
-        dlg.resize(520, 280);
-    };
-
-    connect(later, &QPushButton::clicked, &dlg, &QDialog::reject);
-    connect(btn, &QPushButton::clicked, btn, [&, btn] {
-        if (done) {
-            dlg.accept();
-            return;
-        }
-        btn->setEnabled(false);
-        btn->setText("Downloading…");
-        auto onFail = [guard = QPointer<QPushButton>(btn)] {
-            if (guard) {
-                guard->setEnabled(true);
-                guard->setText("Retry");
-            }
-        };
-        downloadModel(idRow, detRow, &dlg, modelNotDownloaded, onFail, onDone);
-    });
-
-    dlg.exec();
-}
-
-void MainWindow::downloadModel(ModelRow idRow,
-                               ModelRow detRow,
-                               QDialog *dlg,
-                               QBitArray modelNotDownloaded,
-                               std::function<void()> onFail,
-                               std::function<void()> onDone)
-{
-    const QString destDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-                            + "/models";
-    QDir().mkpath(destDir);
-    const QString destIdPath = destDir + "/card_identifier.onnx";
-    const QString destDetPath = destDir + "/card_detector.onnx";
-
-    auto pending = std::make_shared<int>(0);
-    auto failed = std::make_shared<bool>(false);
-    QPointer<QDialog> dlgGuard(dlg);
-
-    auto finishIfDone = [this, dlgGuard, pending, failed, onDone] {
-        if (*pending == 0 && !*failed) {
-            if (Config::instance().getLoadModelsOnStartup()) {
-                QTimer::singleShot(0, this, [this] {
-                    if (Config::instance().getLoadModelsOnStartup() && !models_->isLoading()
-                        && !models_->tcgCore()) {
-                        models_->load(true);
-                    }
-                });
-            }
-            if (dlgGuard)
-                onDone();
-        }
-    };
-    auto onOneDone = [pending, finishIfDone] {
-        --*pending;
-        finishIfDone();
-    };
-
-    if (modelNotDownloaded[0]) {
-        if (QFile::exists(destIdPath)) {
-            Config::instance().setCurModelPath(destIdPath);
-            setStatus(idRow.status, "Ready", "ready");
-        } else {
-            ++*pending;
-            downloadFile(Config::instance().CardIdentifierDl_,
-                         destIdPath,
-                         idRow,
-                         dlg,
-                         failed,
-                         onFail,
-                         [=, this] {
-                             Config::instance().setCurModelPath(destIdPath);
-                             onOneDone();
-                         });
-        }
-    }
-
-    if (modelNotDownloaded[1]) {
-        if (QFile::exists(destDetPath)) {
-            Config::instance().setCurYoloModelPath(destDetPath);
-            setStatus(detRow.status, "Ready", "ready");
-        } else {
-            ++*pending;
-            downloadFile(Config::instance().CardDetectorDl_,
-                         destDetPath,
-                         detRow,
-                         dlg,
-                         failed,
-                         onFail,
-                         [=, this] {
-                             Config::instance().setCurYoloModelPath(destDetPath);
-                             onOneDone();
-                         });
-        }
-    }
-
-    finishIfDone();
-}
-
-void MainWindow::downloadFile(const QUrl &url,
-                              const QString &destPath,
-                              ModelRow row,
-                              QDialog *dlg,
-                              std::shared_ptr<bool> failed,
-                              std::function<void()> onFail,
-                              std::function<void()> onSuccess)
-{
-    QPointer<QProgressBar> bar(row.bar);
-    QPointer<QLabel> status(row.status);
-    QPointer<QDialog> dlgGuard(dlg);
-
-    QNetworkRequest req(url);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                     QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QByteArray("TCGDeckBuilder/") + APP_VERSION);
-
-    const QString partPath = destPath + ".part";
-    auto *file = new QFile(partPath);
-    if (!file->open(QIODevice::WriteOnly)) {
-        QMessageBox::warning(dlg,
-                             "Download failed",
-                             "Cannot write to " + partPath + ": " + file->errorString());
-        delete file;
-        *failed = true;
-        setStatus(status, "Failed", "error");
-        onFail();
+    auto &config = Config::instance();
+    if (ModelDownloadDialog::modelAvailable(config.getCurModelPath())
+        && ModelDownloadDialog::modelAvailable(config.getCurYoloModelPath())) {
         return;
     }
 
-    bar->setValue(0);
-    bar->show();
-    setStatus(status, "Downloading…", "downloading");
+    ModelDownloadDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
 
-    QNetworkReply *reply = nam_.get(req);
-    file->setParent(reply);
-    connect(dlg, &QDialog::finished, reply, &QNetworkReply::abort);
+    settings_->updateModelPaths();
 
-    connect(reply, &QNetworkReply::downloadProgress, reply, [bar, status](qint64 got, qint64 total) {
-        if (total > 0 && bar) {
-            const int pct = int(100.0 * got / total);
-            bar->setValue(pct);
-            if (status)
-                status->setText(QString("Downloading… %1%").arg(pct));
-        }
-    });
-    connect(reply, &QNetworkReply::readyRead, reply, [reply, file] {
-        file->write(reply->readAll());
-    });
-    connect(reply, &QNetworkReply::finished, this, [=, this] {
-        file->write(reply->readAll());
-        file->close();
-
-        const auto err = reply->error();
-        const QString errStr = reply->errorString();
-        reply->deleteLater();
-
-        QWidget *msgParent = dlgGuard ? static_cast<QWidget *>(dlgGuard.data()) : this;
-
-        if (err != QNetworkReply::NoError) {
-            QFile::remove(partPath);
-            if (err == QNetworkReply::OperationCanceledError)
-                return;
-            setStatus(status, "Failed", "error");
-            if (!*failed)
-                QMessageBox::warning(msgParent, "Download failed", errStr);
-            *failed = true;
-            onFail();
-            return;
-        }
-
-        QFile::remove(destPath);
-        if (!QFile::rename(partPath, destPath)) {
-            setStatus(status, "Failed", "error");
-            QMessageBox::warning(msgParent, "Download failed", "Could not finalize " + destPath);
-            *failed = true;
-            onFail();
-            return;
-        }
-        setStatus(status, "Ready", "ready");
-        if (bar)
-            bar->setValue(100);
-        onSuccess();
-    });
+    if (config.getLoadModelsOnStartup() && !models_->isLoading() && !models_->busy()
+        && !models_->tcgCore()) {
+        models_->load(true);
+    }
 }
-
 void MainWindow::closeEvent(QCloseEvent *event)
 {
     if (deckController_ && !deckController_->confirmDiscard()) {
