@@ -1,163 +1,189 @@
-# Quick Start Guide
+# WSDeckImporter quickstart
 
-Welcome! This guide walks you through setting up the app, preparing set/card data, and detecting a decklist from an image.
+Turn a deck photo into a playable list, build a deck from scratch, or open a list someone sent you. This guide covers the Windows desktop app with V2 recognition and direct simulator export.
 
----
-<details>
-<summary style="font-size: 20px;"><b>Pre-v1.0.1</b></summary>
-<br>
+| What do you have? | Start here | What you need |
+| --- | --- | --- |
+| A photo or screenshot | [Identify cards from an image](#identify-cards-from-an-image) | Card database, detector, one V2 identifier and the matching FAISS index |
+| A set or a deck idea | [Build a deck](#build-a-deck) | Local card database |
+| A TXT file or deck code | [Import a deck](#import-a-deck) | Local card database |
 
-## 1. First-Time Setup (LOWER than v1.0.1)
+[Export and share](#export-and-share) · [Simulator setup](#export-to-weiss-simulator) · [Tips and shortcuts](#tips-and-shortcuts) · [Troubleshooting](#troubleshooting)
 
-1. **Download** the latest release zip from the [Releases page](https://github.com/SamTheCoder777/WeissSchwarzDeckImporter/releases) and unzip it to a folder of your choice.
+## Install and start
 
-2. Locate **`vc_redist.x64.exe`** on the unzipped folder and run it to download the required [Visual C++ runtime libraries](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170)
+1. Download the Windows application ZIP from [GitHub Releases](https://github.com/SamTheCoder777/WeissSchwarzDeckImporter/releases). Choose the packaged app, `app.zip`. GitHub’s **Source code** archives are for developers.
+2. Extract the entire ZIP to a folder you can write to, such as `D:\Apps\WSDeckImporter`. Keep the executable, DLLs and subfolders together.
+3. Run `WSDeckImporter.exe`. Stay connected while the app prepares its card database.
+4. If the model manager opens, follow the [recognition setup](#set-up-recognition) for photo detection. If you’re here to build or import decks, you can close the manager and continue with the database.
 
-3. **Download the two required models** (`.onnx` files) from the links below, and place both files directly inside the unzipped folder:
-   - [Model 1 — Card Identifier](https://huggingface.co/SamTheCoder777/Card_Identifier/resolve/main/card_identifier.onnx?download=true)
-   - [Model 2 — Card Detector](https://huggingface.co/SamTheCoder777/Card_Detector/resolve/main/card_detector.onnx?download=true)
+Open **Settings → Dataset Maintenance**. Select **Local database** and check the status under **WSDeckImporter Local database**. If it says **Not installed**, click **Check for updates**. When prompted, close and reopen the app to install the download.
 
-4. Locate **`WSDeckImporter.exe`** inside the unzipped folder and launch it.
+It should look like the bottom picture:
+![Dataset Maint Settings](docs/quickstart-v2/dataset-maint.png)
 
-   ![Launching WSDeckImporter.exe](docs/quickLaunch.png)
-
-5. Open **Settings**, then use the **Browse** buttons to link each model file to its corresponding field.
-
-   ![Linking models in Settings](docs/quickModels.png)
-
-6. Click **Load Models**.
-
-Once the models are loaded, setup is complete and you won't need to repeat these steps again.
-> [!NOTE]
-> You will get an error saying "The selected index is missing...". This is normal because we have not downloaded an index yet.
-
-</details>
-
-## 1. First-Time Setup (From v1.0.0)
-
-1. **Download** the latest release zip from the [Releases page](https://github.com/SamTheCoder777/WeissSchwarzDeckImporter/releases) and unzip it to a folder of your choice.
-
-2. Locate **`vc_redist.x64.exe`** on the unzipped folder and run it to download the required [Visual C++ runtime libraries](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170)
-
-4. Locate **`WSDeckImporter.exe`** inside the unzipped folder and launch it.
-
-5. You will be greeted with model setup page. Click **Download & setup** and wait for it to finish downloading.
-
-   ![Model Setup Page](docs/modelSetupStart.png)
-
-6. You are done when you see this page. Click **Start detecting**.
-
-   ![Model Setup Done](docs/modelSetupDone.png)
-
-Once this is done, setup is complete and you won't need to repeat these steps again.
-
----
-
-
-## [Only if detecting ENGLISH set] Language set up
-
-1. Go into **Settings** page and select **EN**
-   ![Language Setup](docs/setDetectLanguage.png)
-
-## 2. Downloading Set & Card Data
-
-Before importing a decklist, you need to download data for the specific set you're working with.
-
-### Faiss Index Data
-
-1. Navigate to the **Faiss Index** page.
-
-   ![Faiss Index page](docs/quickFaissMain.png)
-
-2. Search for your set — **searching by set code works best**.
-
-   ![Searching by set code](docs/quickFaissSearch.png)
-
-3. Download the result and click **Use**.
-
-   ![Download and Use button](docs/quickFaissUse.png)
-
----
-<details>
-<summary style="font-size: 20px;"><b>2b) Skip this step if after v1.1.0</b></summary>
-<br>
-### Card Index Data
-
-4. Navigate to the **Cards Index** page.
-
-   ![Cards Index page](docs/quickCardsMain.png)
-
-5. Click **Update series list** button.
-   ![Cards Updated](docs/quickCardsUpdated.png)
-
-6. Just like the Faiss Index page, **searching by set code works best**.
-
-   ![Searching cards by set code](docs/quickCardsSearch.png)
-
->  [!NOTE]
->  There could be multiple indexes of the same card set (same code). You should download all of them.   
-7. Download all relevant card data.
-
-   ![Downloading card data](docs/quickCardsDownloaded.png)
+The local database includes JP and EN cards and English translations for Japanese cards. The app checks for database updates at startup when at least three hours have passed since the last check. Artwork downloads as you view cards and is cached for later use.
 
 > [!TIP]
->  Both the Faiss Index and Card Index data need to be downloaded for a set before it can be detected properly — missing either one can cause incomplete results later.
-</details>
----
+> **Card Indexes** appears when you select **EncoreDecks** as the card data source. With **Local database**, one download covers the card details for all sets. **Faiss Indexes** supplies the separate visual data used to recognize cards in photos.
 
-## 3. Detecting a Decklist
+## Identify cards from an image
 
-1. Go to the **Detection** page.
+### Set up recognition
+On first launch, you will see the model download manager:
+![Dataset Maint Settings](docs/quickstart-v2/model-initial-download.png)
 
-   ![Detection page](docs/quickDetectMain.png)
+You can find the same manager in: **Settings → Model paths → Manage model downloads** after first launch.
 
-2. Click **Open Image** and select your saved decklist picture.
-> [!TIP]
-> You can also copy and paste the image (ctrl + c, ctrl + v)
+1. Choose **one** V2 identifier from the dropdown. Both options identify cards in your selections, only difference is the file size and accuracy.
+2. Download the selected identifier and click **Download both models**.
+3. Go to **settings** and click **Load models** and wait for loading to finish.
 
-   ![Open Image button](docs/quickDetectImage.png)
-
-3. Select the cards using one of the following tools:
-> [!TIP]
-> Your selections don't need to look perfect — as long as it captures the majority of each card, detection should still work fine.
-   - **Auto Detect Tool** — click each individual card.
-   - **Manual tools** for cards the auto tool misses:
-     - **Rectangle Tool** — click a corner and drag.
-     - **Polygon Tool** — click each vertex of the card, then press **Enter**.
-     - **Hand Tool** — going through each selection or moving vertex points.
-
-   - **Scroll** to zoom. Hold the **scroll wheel (middle click)** and drag to pan.
+| Identifier | download size | app ram usage | What to use |
+| --- | --- | ---: | --- |
+| INT8 | 300 MB | Less than 1GB | Less accurate on harder tasks but smaller download and less disk use. |
+| FP32 | 300 MB | 1.2 GB to 1.6 GB | (Recomended if your hardware can handle it) Choose this for the full-precision model. |
 
 > [!IMPORTANT]
->  You only need to select **one** copy of each unique card — no need to select duplicates of the same card.
+> **Upgrading from pre v1.2.x?** Download a V2 identifier through the manager. Your currently downloaded identifier is not compatible with newer app version. You can delete older identifier model by going to **C:/Users/{username}/AppData/Roaming/WSDeckImporter/models/** in app settings and deleting files ending with **".onnx"** extension and does not have **"_v2"** in its file name.
 
-   ![Selecting cards with auto/manual tools](docs/quickDetectSelected.png)
+### Choose the right set
 
-4. Once all cards are selected, click **Detect** to let the app identify them.
+1. In **Settings → Set Detect Language**, choose **JP** or **EN** to match the printed cards. For Japanese cards with English translations, choose **JP**.
+![Set detect language](docs/quickstart-v2/set-detect-lang.png)
+2. Open **Faiss Indexes**. Search by set name or the code before the slash. For example, search for `NIK` if you want to detect Nikke deck.
+![Index download](docs/quickstart-v2/index-download.png)
+3. Download the matching index, or update it if the page shows a compatibility warning. Click **Use** once the download finishes.
+![Index use](docs/quickstart-v2/index-use.png)
+4. Return to **Detection** and check the active set beside **Export**. You can switch between installed indexes here.
+![Detection index check](docs/quickstart-v2/detection-index-check.png)
+### Select the cards
 
-   ![Detect button](docs/quickDetectIdentified.png)
+1. Click **Open image** or paste a deck image with **Ctrl+V**.
+2. Select **Auto Detect** and click inside each **unique** card. Check the outlines as you go.
+3. Correct missed or overlapping selections with the tools below, then click **Detect**.
 
-5. On the results page, click the card image or press **Space** to preview the identification result up close before confirming.
-> [!NOTE]
-> An exclamation point (`!`) means the card's data isn't yet available on the EncoreDecks API, so translations may be missing — or you may not have downloaded that card's data from the Card Index page yet.
+| Tool | How to use it |
+| --- | --- |
+| **Rectangle** | Drag from one corner to the opposite corner for a straight card. |
+| **Polygon** | Click around the corners of a tilted card, then press **Enter**. |
+| **Hand** | Select an existing outline or drag its points to adjust the crop. |
+| **Undo** | Revert the last selection edit. *You can also do this with ctrl+z*|
+
+![Blue outlines around cards selected in a deck photo](docs/quickDetectSelected.png)
 
 > [!TIP]
-> Since v1.0.0, I have added a **Find card** and **Advanced search** button
-> - **Find card**: use if the card you are searching is a special art (eg. SP, SEC) and encoredecks does not have data for that version of card. Search for the base version instead.
-> - **Advanced search**: if the detector is not able to successfully detect the card, plug in any known info (eg. stock, level, power, etc) to significantly lower the count of candidates.
+> If the photo shows four identical copies, outline the clearest one once. After confirming it, set **Copies** to **×4**. Selecting all four and assigning four copies to each would count sixteen cards.
 
-6. Move through each cards with arrow keys or clicking the cards on the image view with the **Hand** tool
+### Review and confirm
 
-7. Adjust the quantity of each card in the list using the **×** control and confirm the cards.
+1. Choose a selection under **Cards on image**. Compare **Your crop** with **Top matches**.
+![Detection result](docs/quickstart-v2/detection-results.png)
+2. Press **Space** or click **the small card image** to inspect the artwork side by side. Press **Esc** to return.
+![Compare a narrow crop from the photo with the proposed card artwork](docs/compare.png)
+3. Click **Confirm** on the correct match. Set **Copies** for that selection. Clicking **Confirmed** again removes its confirmation.
+4. Move through the remaining selections with **← / →** or **A / D**.
 
-   ![Adjusting card quantity](docs/quickDetectionDone.png)
+If the right card is missing, use **Find card** to search by name or code. 
 
-8. Once you've confirmed all identified cards, go to the **Gallery** tab to:
-   - **See** the cards
-   - **Export** the list as a `.txt` file to test it in **Blake Sim**.
+![Find card](docs/quickstart-v2/find-card.png)
 
-   ![Gallery tab with export option](docs/quickGalleryMain.png)
 
----
+If you only know part of the card, use **Advanced search** to narrow the matches by level, cost, power, color, trait or ability text. Click **Clear** beside the active filter to broaden the results again.
 
-That's it — you're ready to start importing decklists!
+![Advanced search](docs/quickstart-v2/advanced-search.png)
+
+**Read the totals before exporting.** A header showing **21 selected · 21 confirmed · 50 cards** means you outlined 21 regions, confirmed every region and assigned 50 copies in total. If you export with unconfirmed selections, the app asks whether to skip them.
+
+![Detection stats](docs/quickstart-v2/detection-stats.png)
+
+### Review the whole deck
+
+On the left of the app, open **Selected Gallery → Detected Cards**. Use **⋯** to change the display language, card size, grouping or sort order. To edit the list in Deck Builder, click **Copy to My Deck**.
+![Copy to deck](docs/quickstart-v2/copy-to-deck.png)
+
+> [!WARNING]
+> **Copy to My Deck** replaces the active deck. Save it first or open a new deck tab with **Ctrl+T** in Deck Builder before copying. Your detected list stays available under **Detected Cards**.
+
+## Build a deck
+
+1. Open **Deck Builder** and choose **JP** or **EN**. Open the set picker and type a name or code.
+2. Search by card name or ID. Click a card to read its details on the right.
+3. Use **+** and **−** on a card or in its details to adjust the number of copies.
+4. Click **View Deck** at the bottom to review the list. Click the deck name to rename it. Use **+** beside the deck tabs to start another deck.
+
+![Deck Builder with the set picker, card grid, details panel and deck controls](docs/deckbuilder/deck-builder-overview.png)
+
+**Search card effects.** Open **Filters**, enter a phrase in **Original or translated card text contains**, then click **Apply Filters**. The search checks both languages within the selected set. For example, combine `draw` with a minimum and maximum level of `0` to find level 0 cards whose text mentions drawing.
+
+**Follow a card reference.** Click a colored name, trait or ability in the details panel. In the popup, choose **Current set** or **My deck**. Switch between **Name contains**, **Trait** and **Ability contains** to refine the match. Hover to preview a card or use **+ / −** to edit the deck directly.
+
+![Related cards found by clicking the Groovy Mix ability in card text](docs/deckbuilder/text-search.png)
+
+## Import a deck
+
+Open **Selected Gallery → Import** and choose an option.
+
+- **Open .txt in My Deck** accepts supported deck lists, including EncoreDecks and Enhanced Weiss Schwarz Simulator exports. The app looks up names using the card codes and quantities in the file.
+- **Paste deck code** accepts a WSDeckImporter code. Paste the complete string, including the `WSDeckImporter/1:` prefix.
+
+Imports go to **My Deck**, even when you start on **Detected Cards**. To keep another deck open alongside the import, create a new deck tab first.
+
+## Export and share
+
+Use **Export** in Detection, Selected Gallery or Deck Builder. In Selected Gallery, select the tab containing the list you want to export.
+
+![Export options](docs/quickstart-v2/export-options.png)
+
+| Choose | What you get |
+| --- | --- |
+| **Export .txt** | An editable deck list with one card code per copy. |
+| **Export .png** | A single deck image grouped by level, with repeated copies side by side and climaxes at the bottom. Up to 50 cards. |
+| **Copy deck code** | A compact code for another WSDeckImporter user. Available in Selected Gallery and Deck Builder for decks of 1–50 cards. |
+| **Export to Simulator** | A reviewed TXT list saved directly into the simulator’s `Decks` folder. |
+
+For a deck you want to edit later, save a TXT copy or keep the deck code. Use PNG for sharing the layout.
+
+### Export to Weiss Simulator
+
+1. Choose **Export → Export to Simulator**. If prompted, click **Open Settings** and browse to the simulator’s **root folder**. For example, if your cards are under `D:\weiss-sim\CardContent\Cards`, select `D:\weiss-sim`. Return to your deck and start the export again.
+2. Enter a deck filename. The simulator uses this name in its deck list. If the name already exists, the exporter adds a suffix such as `(2)`.
+3. Choose **Update now** when prompted to build or refresh the list of cards installed in the simulator.
+4. In **Review simulator cards**, check **Required** rows first, then **Suggested** replacements. Select a row, search the simulator list, and compare the original and proposed artwork when available.
+
+![Simulator code fix](docs/quickstart-v2/simulator-code-fix.png)
+
+5. Click **Use selected card** to apply a replacement to all copies in that row. **Reset this row** restores the initial suggestion. Once every row has a match, click **Save deck**.
+
+6. The deck is now selectable in the Enhanced Weiss Schwarz simulator
+
+![Simulator exported](docs/quickstart-v2/sim-exported.png)
+
+## Tips and shortcuts
+
+| While using | Shortcut | Action |
+| --- | --- | --- |
+| Detection | **Ctrl+V** | Paste a copied image. |
+| Detection | **Mouse wheel** / **middle-button drag** | Zoom / pan across the photo. |
+| Results | **Space** / **Esc** | Open / close the comparison. |
+| Results | **← / →** or **A / D** | Move between selections. |
+| Deck Builder | **Ctrl+T** / **Ctrl+W** | Open / close a deck tab. |
+
+- **Foil or overlapping cards** — Pick the copy with the least glare. Keep nearby artwork out of the crop. If the card is sideways, rotate the crop before trying again.
+- **Mixed sets** — Confirm the cards from the current index, switch to the next installed index and click **Detect** again. Detection skips confirmed selections.
+- **Faster startup for deck building** — In **Settings → Model paths**, turn off **Load recognition models automatically at startup**. Opening or pasting an image can load them when needed.
+
+## Troubleshooting
+
+| Symptom | What to try |
+| --- | --- |
+| Windows reports a missing `VCRUNTIME` or `MSVCP` DLL | Install the [Microsoft Visual C++ x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170) and reopen the app. |
+| The app asks for a V2 identifier | Open **Manage model downloads**, choose INT8 or FP32, download it and check the selected identifier path. |
+| **Index required**, an orange warning, or results from the wrong set | Check **Set Detect Language**, then open **Faiss Indexes → Check for updates**. Update the affected set and click **Use**. Verify the active set in Detection. |
+| **All selected cards are already confirmed** | Click **Confirmed** on the match you want to revisit, then run **Detect** again. |
+| The exported list is empty or short | Compare **selected** with **confirmed**. Confirm missing matches and check **Copies**. In Selected Gallery, check which tab is active. |
+| A set is missing or appears unmapped | Check the local database status, finish any pending restart, then click **Reload** in Deck Builder after the set list updates. |
+| Artwork is blank or PNG export fails | Check your connection and open the affected card to load its artwork. Restart the app. Use **Clear cache** in Settings only if broken images or details persist. |
+| An update button shows a countdown | Wait for the displayed cooldown to expire. Manual local database checks are limited to once every 15 minutes. |
+| The simulator is missing a newly added card | Update the simulator’s card content, then use **Refresh cards** in Settings. If the code is still missing, choose an available replacement during review. |
+| **Save deck** is disabled during simulator review | Resolve every **Required** row. Highlighting a result previews it. Click **Use selected card** to apply it. |
