@@ -2,6 +2,7 @@
 #pragma once
 #include <QFutureWatcher>
 #include <QObject>
+#include <atomic>
 #include <memory>
 #include <mutex>
 
@@ -17,9 +18,20 @@
 class ModelService : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
-    Q_PROPERTY(bool loaded READ isLoaded NOTIFY loaded)
+    Q_PROPERTY(bool loaded READ isLoaded NOTIFY loadedChanged)
+    Q_PROPERTY(bool loadingModels READ isLoading NOTIFY busyChanged)
+    Q_PROPERTY(bool indexReady READ indexReady NOTIFY indexStateChanged)
+    Q_PROPERTY(QString indexWarning READ indexWarning NOTIFY indexStateChanged)
+
 public:
     explicit ModelService(QObject* parent = nullptr);
+
+    ~ModelService() override;
+    Q_INVOKABLE bool unload();
+    void trackSearchTask(const QFuture<void> &future) { searchTaskWatcher_.setFuture(future); }
+    bool indexReady() const { return indexUsable_.load(); }
+    QString indexWarning() const { return indexWarning_; }
+    void refreshIndexCompatibility();
 
     TcgCore *tcgCore() const { return tcgCore_.get(); }
     CardDetector* detector()  const { return detector_.get(); }
@@ -62,6 +74,10 @@ signals:
     void loading(bool finished);
     void statusChanged(const QString& message);
     void busyChanged();
+    void loadedChanged();
+    void identifierUpgradeRequired(const QString &message);
+    void indexChangeFinished(const QString &directory, bool ok, const QString &message);
+    void indexStateChanged();
 
     // faiss build index
     void indexLog(const QString &line);
@@ -76,9 +92,20 @@ private:
 
     std::unique_ptr<CardDetector> detector_;
 
-    QFutureWatcher<TcgCore *> coreLoadWatcher_;
-    QFutureWatcher<void> coreIndexChangeWatcher_;
+    struct LoadResult
+    {
+        std::unique_ptr<TcgCore> core;
+        std::unique_ptr<CardDetector> detector;
+        QString error, indexError, indexDirectory;
+    };
+    QFutureWatcher<std::shared_ptr<LoadResult>> coreLoadWatcher_;
+    QFutureWatcher<QString> coreIndexChangeWatcher_;
+    QString pendingIndexDir_;
+    QString indexWarning_;
+    std::atomic<bool> indexUsable_{false};
+
     QFutureWatcher<bool> builderWatcher_;
+    QFutureWatcher<void> searchTaskWatcher_;
     QFutureWatcher<TcgInfer *> inferWatcher_;
 
     std::mutex onnxMutex_;
@@ -89,4 +116,10 @@ private:
     bool loading_ = false, silent_ = false;
     bool loaded_ = false;
     std::atomic<bool> busy_{false};
+
+    bool rejectingIdentifier_ = false;
+
+    void setLoadingState(bool value);
+    void setIndexState(bool ready, const QString &warning);
+    void releaseModels();
 };

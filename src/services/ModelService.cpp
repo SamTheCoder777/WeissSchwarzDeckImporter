@@ -1,15 +1,15 @@
 #include "ModelService.h"
-#include "../core/Config.h"
 
 #include <QDir>
 #include <QMessageBox>
+#include <QScopedValueRollback>
 #include <QStandardPaths>
 #include <QtConcurrent>
+#include <stdexcept>
 
-static QString indexDirForId(const QString &id)
-{
-    return Config::instance().getIndexInstallPath() + "/" + id;
-}
+#include "../core/Config.h"
+#include "../core/IdentifierModelPolicy.h"
+#include "../index/IndexInstallPolicy.h"
 
 QStringList ModelService::indexSetCodes()
 {
@@ -32,69 +32,57 @@ QStringList ModelService::indexSetCodes()
 ModelService::ModelService(QObject *parent)
     : QObject(parent)
 {
-    // Model load watcher
-    connect(&coreLoadWatcher_, &QFutureWatcher<TcgCore *>::finished, this, [this] {
-        loading_ = false;
-
-        TcgCore *r = coreLoadWatcher_.result();
-        if (!r) {
-            tcgCore_.reset();
-            emit statusChanged("Model load FAILED.");
-            if (!silent_)
-                emit loaded(false, "Could not load model or index.");
-            //pushStateToQml();
+    connect(&coreLoadWatcher_, &QFutureWatcher<std::shared_ptr<LoadResult>>::finished, this, [this] {
+        const auto result = coreLoadWatcher_.result();
+        if (!result->error.isEmpty()) {
+            setLoadingState(false);
+            emit statusChanged(result->error);
+            emit loaded(false, result->error);
             return;
         }
-        tcgCore_.reset(r);
 
-        if (!pendingYolo_.isEmpty()) {
-            try {
-                detector_ = std::make_unique<CardDetector>(pendingYolo_.toStdString());
-            } catch (const std::exception &e) {
-                detector_.reset();
-                if (!silent_)
-                    emit loaded(false, QString("YOLO load failed: %1").arg(e.what()));
-            }
+        if (result->indexError.isEmpty())
+            result->indexError = IndexInstallPolicy::problem(result->indexDirectory);
+        {
+            std::lock_guard<std::mutex> lock(onnxMutex_);
+            releaseModels();
+            tcgCore_ = std::move(result->core);
+            detector_ = std::move(result->detector);
+            tcgInfer_ = std::make_unique<TcgInfer>(*tcgCore_);
+            indexBuilder_ = std::make_unique<IndexBuilder>(*tcgCore_);
+            indexDir_ = result->indexDirectory;
+            indexUsable_ = tcgCore_->index() != nullptr && result->indexError.isEmpty();
         }
-
-        // Set up infer and builder
-        tcgInfer_ = std::make_unique<TcgInfer>(*tcgCore_);
-        indexBuilder_ = std::make_unique<IndexBuilder>(*tcgCore_);
-
         Config::instance().setCurModelPath(onnx_);
         Config::instance().setCurYoloModelPath(pendingYolo_);
-        loaded_ = true;
-        emit loaded(true, "");
-        emit statusChanged("Model loaded OK.");
-
-        // attempt to load prev index
-        const QString id = Config::instance().getCurIndexId();
-        const QString dir = indexDirForId(id);
-
-        if (id.isEmpty() || !QFile::exists(dir + "/index.faiss")) {
-            emit statusChanged("Model loaded without index");
-            if (!silent_)
-                emit loaded(false, "The selected index is missing. Choose or download an index.");
-            return;
+        if (!loaded_) {
+            loaded_ = true;
+            emit loadedChanged();
         }
-
-        try {
-            tcgCore_->load_index(dir.toStdString());
-        } catch (const std::exception &e) {
-            emit statusChanged("Model loaded without index");
-            if (!silent_)
-                emit loaded(false, QString("Index load failed: %1").arg(e.what()));
-            return;
-        }
-
-        emit statusChanged("Model + index loaded OK.");
+        setIndexState(indexUsable_, result->indexError);
+        setLoadingState(false);
+        emit statusChanged(indexReady() ? QStringLiteral("Model + index loaded OK.")
+                                        : QStringLiteral("Models loaded. ") + result->indexError);
+        if (indexReady())
+            emit indexChangeFinished(indexDir_, true, {});
+        emit loaded(true, result->indexError);
     });
 
-    // Model index change watcher
-    connect(&coreIndexChangeWatcher_, &QFutureWatcher<void>::finished, this, [this] {
-        loading_ = false;
-        emit statusChanged("Index successfully switched");
-        //pushStateToQml();
+    connect(&coreIndexChangeWatcher_, &QFutureWatcher<QString>::finished, this, [this] {
+        const QString directory = pendingIndexDir_;
+        pendingIndexDir_.clear();
+        const QString error = coreIndexChangeWatcher_.result();
+        if (error.isEmpty()) {
+            indexDir_ = directory;
+            setIndexState(true, {});
+            setLoadingState(false);
+            emit statusChanged("Index successfully switched.");
+            emit indexChangeFinished(directory, true, {});
+        } else {
+            setLoadingState(false);
+            emit statusChanged("Error switching index: " + error);
+            emit indexChangeFinished(directory, false, error);
+        }
     });
 
     // Model index build watcher
@@ -111,31 +99,76 @@ void ModelService::load(
     if (loading_ || busy_)
         return;
 
+    if (!onnx.isEmpty() && !IdentifierModelPolicy::isV2(onnx)) {
+        if (rejectingIdentifier_)
+            return;
+
+        const QScopedValueRollback<bool> rejecting(rejectingIdentifier_, true);
+        const QString message = IdentifierModelPolicy::upgradeMessage();
+
+        emit statusChanged(message);
+        emit identifierUpgradeRequired(message);
+        emit loaded(false, message);
+        return;
+    }
+
     if (yolo.isEmpty() || onnx.isEmpty())
         return;
 
+    const bool acceleration = Config::instance().getUseAcceleration();
+    const QString directory = indexDir_.isEmpty()
+                                  ? indexDirForId(Config::instance().getCurIndexId())
+                                  : indexDir_;
+    const QString indexError = IndexInstallPolicy::problem(directory);
+    {
+        std::unique_lock<std::mutex> lock(onnxMutex_, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            emit statusChanged("Finish the current model operation first.");
+            return;
+        }
+        releaseModels();
+    }
+    if (loaded_) {
+        loaded_ = false;
+        emit loadedChanged();
+    }
     onnx_ = onnx;
-    const bool native_ = native;
-    const int imgSize_ = imgSize;
     pendingYolo_ = yolo;
     silent_ = silent;
+    setIndexState(false, indexError);
+    setLoadingState(true);
+    emit statusChanged("Loading models, please wait…");
 
-    loading_ = true;
-    loaded_ = false;
-    emit statusChanged("Loading model, please wait…");
-
-    QFuture<TcgCore *> fut = QtConcurrent::run([onnx, native_, imgSize_]() -> TcgCore * {
-        try {
-            return new TcgCore(onnx.toStdString(),
-                               native_,
-                               imgSize_,
-                               Config::instance().getUseAcceleration());
-        } catch (const std::exception &e) {
-            qCritical().noquote() << "TCG initialization failed:" << QString::fromUtf8(e.what());
-            return nullptr;
-        }
-    });
-    coreLoadWatcher_.setFuture(fut);
+    coreLoadWatcher_.setFuture(
+        QtConcurrent::run([onnx, yolo, native, imgSize, acceleration, directory, indexError] {
+            auto result = std::make_shared<LoadResult>();
+            result->indexDirectory = directory;
+            result->indexError = indexError;
+            try {
+                result->core = std::make_unique<TcgCore>(onnx.toStdString(),
+                                                         native,
+                                                         imgSize,
+                                                         acceleration);
+                result->detector = std::make_unique<CardDetector>(yolo.toStdString());
+                if (indexError.isEmpty()) {
+                    try {
+                        result->core->load_index(directory.toStdString());
+                    } catch (const std::exception &e) {
+                        result->indexError = QString::fromUtf8(e.what());
+                    }
+                }
+            } catch (const std::exception &e) {
+                result->error = QStringLiteral("Model load failed: %1")
+                                    .arg(QString::fromUtf8(e.what()));
+                result->detector.reset();
+                result->core.reset();
+            } catch (...) {
+                result->error = QStringLiteral("Model load failed: unknown error.");
+                result->detector.reset();
+                result->core.reset();
+            }
+            return result;
+        }));
 }
 
 void ModelService::load(bool silent)
@@ -148,35 +181,110 @@ void ModelService::load(bool silent)
          silent);
 }
 
-void ModelService::changeIndex(const QString &indexDir)
+void ModelService::changeIndex(const QString &directory)
 {
-    if (loading_ || !loaded_ || busy_)
-        return;
-
-    if (indexDir.isEmpty()) {
-        emit loaded(false, "Index dir empty");
+    if (loading_ || busy_) {
+        emit indexChangeFinished(directory, false, "Finish the current model operation first.");
         return;
     }
-
-    if (!tcgCore_) {
-        emit loaded(false, "Model not loaded yet");
+    const QString problem = IndexInstallPolicy::problem(directory);
+    if (!problem.isEmpty()) {
+        emit indexChangeFinished(directory, false, problem);
         return;
     }
-
-    loading_ = true;
-
-    indexDir_ = indexDir;
-
+    if (!loaded_ || !tcgCore_) {
+        indexDir_ = directory;
+        setIndexState(false, {});
+        emit indexChangeFinished(directory, true, "Index selected; models are unloaded.");
+        return;
+    }
+    pendingIndexDir_ = directory;
+    setLoadingState(true);
     emit statusChanged("Switching index, please wait…");
-
-    QFuture<void> fut = QtConcurrent::run([this]() {
+    coreIndexChangeWatcher_.setFuture(QtConcurrent::run([this, directory]() -> QString {
+        std::lock_guard<std::mutex> lock(onnxMutex_);
         try {
-            tcgCore_->load_index(indexDir_.toStdString());
+            tcgCore_->load_index(directory.toStdString());
+            return {};
         } catch (const std::exception &e) {
-            statusChanged("Error switching index: " + QString(e.what()));
+            return QString::fromUtf8(e.what());
+        } catch (...) {
+            return QStringLiteral("Unknown index load error.");
         }
-    });
-    coreIndexChangeWatcher_.setFuture(fut);
+    }));
+}
+
+void ModelService::setLoadingState(bool value)
+{
+    loading_ = value;
+    emit busyChanged();
+}
+
+void ModelService::setIndexState(bool ready, const QString &warning)
+{
+    indexUsable_ = ready;
+    indexWarning_ = warning;
+    emit indexStateChanged();
+}
+
+void ModelService::releaseModels()
+{
+    indexUsable_ = false;
+    indexBuilder_.reset();
+    tcgInfer_.reset();
+    detector_.reset();
+    tcgCore_.reset();
+}
+
+ModelService::~ModelService()
+{
+    if (indexBuilder_)
+        indexBuilder_->requestCancel();
+    coreLoadWatcher_.waitForFinished();
+    coreIndexChangeWatcher_.waitForFinished();
+    builderWatcher_.waitForFinished();
+    searchTaskWatcher_.waitForFinished();
+    inferWatcher_.waitForFinished();
+    std::lock_guard<std::mutex> lock(onnxMutex_);
+    releaseModels();
+}
+
+bool ModelService::unload()
+{
+    if (loading_ || busy_) {
+        emit statusChanged("Finish the current model operation before unloading.");
+        return false;
+    }
+    {
+        std::unique_lock<std::mutex> lock(onnxMutex_, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            emit statusChanged("Recognition is running. Try unloading again when it finishes.");
+            return false;
+        }
+        releaseModels();
+    }
+    if (loaded_) {
+        loaded_ = false;
+        emit loadedChanged();
+    }
+    setIndexState(false, {});
+    emit statusChanged("Models unloaded. Saved model paths have been kept.");
+    return true;
+}
+
+void ModelService::refreshIndexCompatibility()
+{
+    if (loading_ || indexDir_.isEmpty())
+        return;
+    const QString problem = IndexInstallPolicy::problem(indexDir_);
+
+    if (!problem.isEmpty())
+        setIndexState(false, problem);
+    else if (!indexReady())
+        setIndexState(false,
+                      loaded_
+                          ? QStringLiteral("Package checks passed. Click Use to load this index.")
+                          : QString());
 }
 
 QString ModelService::indexDirForId(const QString &id)
@@ -196,6 +304,8 @@ QString ModelService::indexDirForId(const QString &id)
 std::vector<Candidate> ModelService::search(const cv::Mat &cropBgr, int topK)
 {
     std::lock_guard<std::mutex> lock(onnxMutex_);
+    if (!tcgInfer_ || !tcgCore_ || !tcgCore_->index() || !indexUsable_)
+        throw std::runtime_error("Choose or update a compatible V2 index before searching.");
     return tcgInfer_->search(cropBgr, topK);
 }
 
@@ -204,15 +314,18 @@ std::vector<Candidate> ModelService::searchFiltered(const cv::Mat &cropBgr,
                                                     const std::vector<std::string> &allowedCodes)
 {
     std::lock_guard<std::mutex> lock(onnxMutex_);
+    if (!tcgInfer_ || !tcgCore_ || !tcgCore_->index() || !indexUsable_)
+        throw std::runtime_error("Choose or update a compatible V2 index before searching.");
     return tcgInfer_->searchFiltered(cropBgr, topK, allowedCodes);
 }
 
 void ModelService::buildIndex(const QString &imageDir, const QString &saveDir, int batchSize)
 {
-    if (busy_) {
+    if (busy_ || loading_ || !loaded_ || !indexBuilder_) {
         emit indexLog("Busy — can't build index right now.");
         return;
     }
+
     setBusy(true);
     indexBuilder_->resetCancel();
     emit indexLog("Starting index build…");

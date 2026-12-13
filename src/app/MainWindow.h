@@ -37,13 +37,6 @@ class DeckBuilderController;
 
 QString toDeckCode(const std::string &cardId); // defined in Models.cpp
 
-// For onetime model setup
-struct ModelRow
-{
-    QProgressBar *bar;
-    QLabel *status;
-};
-
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -57,20 +50,6 @@ private:
     void buildSidebar();
     void updateSettingsDot();
     void checkFirstLaunch();
-    void showModelSetupDialog(QWidget *parent, QBitArray modelNotDownloaded);
-    void downloadModel(ModelRow idRow,
-                       ModelRow detRow,
-                       QDialog *dlg,
-                       QBitArray modelNotDownloaded,
-                       std::function<void()> onFail,
-                       std::function<void()> onDone);
-    void downloadFile(const QUrl &url,
-                      const QString &destPath,
-                      ModelRow row,
-                      QDialog *dlg,
-                      std::shared_ptr<bool> failed,
-                      std::function<void()> onFail,
-                      std::function<void()> onSuccess);
 
     // shared services (owned here)
     SeriesRepository *seriesRepo_ = nullptr;

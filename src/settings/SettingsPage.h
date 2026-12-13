@@ -11,11 +11,13 @@
 #include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QWidget>
 
+class QMessageBox;
 class AppUpdateController;
 
 class SettingsPage: public QWidget {
@@ -36,6 +38,13 @@ signals:
 
 private:
     void buildUi();
+
+    bool canChangeModelSelection();
+    void selectIdentifierVariant(int index);
+    void openModelDownloads(const QString &initialKind = {});
+    void showIdentifierUpgradeWarning(const QString &message);
+    QPointer<QMessageBox> modelUpgradeWarning_;
+    bool modelManagerOpen_ = false;
 
     SeriesRepository* seriesRepository_;
     ModelService* models_;
@@ -61,6 +70,7 @@ private:
     // settings widgets
     QLineEdit* onnxEdit_;
     QLineEdit* yoloEdit_;
+    QComboBox *identifierVariant_ = nullptr;
     QSpinBox*  imgSizeSpin_;
     QCheckBox* nativeCheck_;
     QLabel*    modelStatus_;

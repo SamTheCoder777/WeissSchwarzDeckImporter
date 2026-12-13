@@ -15,6 +15,7 @@
 
 class QLabel;
 class QPushButton;
+class CompareImageLabel;
 
 class CompareDialog : public QDialog {
     Q_OBJECT
@@ -60,8 +61,8 @@ private:
     QPushButton *officialPageButton_ = nullptr;
     QUrl officialPageUrl_;
 
-    QLabel* cropLabel_;
-    QLabel* candLabel_;
+    CompareImageLabel *cropLabel_;
+    CompareImageLabel *candLabel_;
     QLabel* cropCaption_;
     QLabel* candCaption_;
     QLabel* counterLabel_;

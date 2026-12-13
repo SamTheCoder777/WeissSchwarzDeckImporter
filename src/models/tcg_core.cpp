@@ -1,6 +1,7 @@
 #include "tcg_core.h"
 #include "tcg_resample.h"
 #include "tcg_util.h"
+
 #include <QJsonArray>
 #include <algorithm>
 #include <cmath>
@@ -17,16 +18,10 @@
 #if defined(_WIN32) && !defined(TCG_DISABLE_DIRECTML)
 #include <dml_provider_factory.h>
 #endif
+
+#include "../core/IndexCompatibility.h"
+
 namespace {
-std::vector<double> doubles(const QJsonArray &a) {
-    std::vector<double> v;
-    for (auto x : a) {
-        if (!x.isDouble() || !std::isfinite(x.toDouble()))
-            throw std::runtime_error("Invalid layout value");
-        v.push_back(x.toDouble());
-    }
-    return v;
-}
 std::vector<float> chw(const cv::Mat &rgb) {
     std::vector<float> out(size_t(rgb.rows) * rgb.cols * 3);
     for (int y = 0; y < rgb.rows; ++y) {
@@ -38,76 +33,35 @@ std::vector<float> chw(const cv::Mat &rgb) {
     return out;
 }
 } // namespace
-TcgCore::TcgCore(const std::string &model, bool native, int img_size, bool acceleration,
-                 int minimum, const std::string &metadata_path)
-    : native_(native), S_(img_size), min_short_(minimum), env_(ORT_LOGGING_LEVEL_WARNING, "tcg") {
+TcgCore::TcgCore(const std::string &model,
+                 bool native,
+                 int img_size,
+                 bool acceleration,
+                 int minimum,
+                 const std::string &metadata_path)
+    : native_(native)
+    , S_(img_size)
+    , min_short_(minimum)
+    , env_(ORT_LOGGING_LEVEL_WARNING, "tcg")
+{
     if (!native)
         throw std::invalid_argument(
             "New encoder requires unpadded rectangular preprocessing (native=true)");
     TcgGeometry::hw(1, 1, S_, min_short_);
-    const auto metaName = metadata_path.empty()
-                              ? TcgUtil::utf8(TcgUtil::path(model).parent_path() / "metadata.json")
-                              : metadata_path;
-    auto doc = TcgUtil::json(metaName);
-    if (!doc.isObject())
-        throw std::runtime_error("Expected export metadata object");
-    const auto meta = doc.object(), tc = meta.value("training_config").toObject();
-    for (const char *name :
-         {"img_size", "gallery_long", "region_out_dim", "region_grids", "region_cell_win",
-          "region_strip_fractions", "region_strip_overlap", "region_interior_centers"})
-        if (!tc.contains(name))
-            throw std::runtime_error(std::string("Missing training_config.") + name);
-    if (tc.value("region_encoding").toString() != "crop_first" ||
-        tc.value("resize_policy").toString() != "long_side_then_nearest_patch_multiple" ||
-        !tc.value("query_short_levels").toArray().isEmpty())
-        throw std::runtime_error("Metadata is not a crop-first, aspect-aware, unbucketed encoder");
-    if (tc.value("img_size").toInt() != S_ || tc.value("gallery_long").toInt() != S_)
-        throw std::runtime_error("Constructor long side differs from export metadata");
-    const std::string modelHash = TcgUtil::sha256(model);
-    if (meta.contains("onnx_sha256") &&
-        meta.value("onnx_sha256").toString() != TcgUtil::qs(modelHash))
-        throw std::runtime_error("Model hash differs from metadata.json");
-    out_dim_ = tc.value("region_out_dim").toInt();
-    if (out_dim_ < 1 || meta.value("output").toObject().value("dim").toInt() != out_dim_)
-        throw std::runtime_error("Invalid output dimension metadata");
-    layout_.cellWin = tc.value("region_cell_win").toDouble();
-    for (auto g : tc.value("region_grids").toArray())
-        layout_.grids.push_back(g.toInt());
-    layout_.fractions = doubles(tc.value("region_strip_fractions").toArray());
-    layout_.centers = doubles(tc.value("region_interior_centers").toArray());
-    layout_.overlap = tc.value("region_strip_overlap").toDouble();
-    layout_.partial = tc.value("region_strip_partial").toBool(true);
-    auto fx = tc.value("region_strip_fractions_x"), fy = tc.value("region_strip_fractions_y");
-    layout_.fractionsX = fx.isArray() ? doubles(fx.toArray()) : layout_.fractions;
-    layout_.fractionsY = fy.isArray() ? doubles(fy.toArray()) : layout_.fractions;
-    layout_.axisSpecific =
-        layout_.fractionsX != layout_.fractions || layout_.fractionsY != layout_.fractions;
-    if (tc.value("region_strip_sides").isArray() &&
-        !tc.value("region_strip_sides").toArray().isEmpty()) {
-        layout_.sides.clear();
-        for (auto s : tc.value("region_strip_sides").toArray())
-            layout_.sides.push_back(s.toString().toStdString());
-    }
-
-    TcgGeometry::windows(S_ / 16, S_ / 16, layout_);
-    contract_ = QJsonObject{{"format", "tcg_crop_first_onnx_v1"},
-                            {"preprocess", "pil_bicubic_hv_u8_then_normalized_float_aa_v1"},
-                            {"model_sha256", TcgUtil::qs(modelHash)},
-                            {"checkpoint_sha256", meta.value("checkpoint_sha256").toString()},
-                            {"weights", meta.value("weights").toString()},
-                            {"dim", out_dim_},
-                            {"patch_multiple", 16},
-                            {"longest_side", S_},
-                            {"min_short", min_short_},
-                            {"region_encoding", "crop_first"},
-                            {"training_config", tc},
-                            {"metric", "inner_product"},
-                            {"normalized", true}};
+    if (S_ != 336)
+        throw std::invalid_argument("This encoder requires a 336-pixel long side");
+    out_dim_ = 1024;
+    layout_.fractions = {0.07, 0.11, 0.15, 0.25, 0.50};
+    contract_ = {{"region_layout_sha256", "2044c223122ffbc4aeca1f54b6c3f0bdd0fd033effedecd0659f2ce223670d6b"}};
     so_.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-    so_.SetIntraOpNumThreads(std::max(1u, std::thread::hardware_concurrency() / 2));
+    const int intra_threads = std::clamp(static_cast<int>(std::thread::hardware_concurrency() / 2),
+                                         1,
+                                         4);
     so_.SetInterOpNumThreads(1);
     so_.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
     so_.DisableMemPattern();
+    so_.AddConfigEntry("session.disable_prepacking", "1");
+    so_.DisableCpuMemArena();
 #if defined(_WIN32) && !defined(TCG_DISABLE_DIRECTML)
     if (acceleration)
         Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_DML(so_, 0));
@@ -115,8 +69,7 @@ TcgCore::TcgCore(const std::string &model, bool native, int img_size, bool accel
     if (acceleration)
         std::cerr << "[tcg] DirectML is unavailable in this build; using CPU\n";
 #endif
-    // Fail visibly if the requested provider/model cannot initialize. Do not silently
-    // hide an invalid graph behind a CPU session.
+
 #ifdef _WIN32
     const auto ortPath = TcgUtil::utf8_to_wide(model);
 #else
@@ -236,12 +189,12 @@ void TcgCore::load_index(std::string dir) {
     if (!md.isObject())
         throw std::runtime_error(
             "Missing/invalid index manifest; rebuild with build_onnx_index.py");
-    const auto m = md.object();
-    // TODO For now skip model sha check
-    // for (auto it = contract_.begin(); it != contract_.end(); ++it)
-    //     if (m.value(it.key()) != it.value())
-    //         throw std::runtime_error("Index/model preprocessing mismatch: " +
-    //                                  it.key().toStdString());
+
+    QJsonObject m;
+    const QString problem = IndexCompatibility::readManifest(QString::fromStdString(dir), &m);
+    if (!problem.isEmpty())
+        throw std::runtime_error(problem.toStdString());
+
     auto file = TcgUtil::open_binary(dir + "/index.faiss");
     faiss::FileIOReader reader(file.get());
     std::unique_ptr<faiss::Index> index(faiss::read_index(&reader));

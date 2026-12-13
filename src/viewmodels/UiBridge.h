@@ -23,7 +23,9 @@ public:
     Q_INVOKABLE void confirmCode(const QString &code) { emit confirmCodeRequested(code.trimmed()); }
     Q_INVOKABLE void setQuantity(int qty)       { emit quantityRequested(qty); }
     Q_INVOKABLE void exportDeck()               { emit exportRequested(); }
-    Q_INVOKABLE void runDetection()             { emit detectRequested(); }
+    Q_INVOKABLE void exportToSimulator() { emit simulatorExportRequested(); }
+    Q_INVOKABLE void exportDetectedPng() { emit detectedPngRequested(); }
+    Q_INVOKABLE void runDetection() { emit detectRequested(); }
     Q_INVOKABLE void openCompare() { emit openCompareRequested(); }
     Q_INVOKABLE void searchFiltered(const QVariantMap &filters, const QString &summary)
     {
@@ -73,6 +75,8 @@ signals:
     void openCompareRequested();
     void searchFilteredRequested(const QVariantMap &filters, const QString &summary);
     void clearFilterRequested();
+    void simulatorExportRequested();
+    void detectedPngRequested();
 
 private:
     QString summary_ = "0 selected · 0 confirmed";

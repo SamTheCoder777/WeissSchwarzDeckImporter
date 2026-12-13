@@ -28,8 +28,14 @@ void Config::load() {
     curModelPath_ = settings_->value("ModelPath").toString();
     curYoloModelPath_ = settings_->value("YoloModelPath").toString();
     curIndexId_ = settings_->value("IndexId").toString();
+    weissSimRoot_ = settings_->value("WeissSimRoot").toString();
     settings_->endGroup();
 
+    const QDir appDir(QCoreApplication::applicationDirPath());
+    if (!curModelPath_.isEmpty() && QDir::isRelativePath(curModelPath_))
+        curModelPath_ = appDir.absoluteFilePath(curModelPath_);
+    if (!curYoloModelPath_.isEmpty() && QDir::isRelativePath(curYoloModelPath_))
+        curYoloModelPath_ = appDir.absoluteFilePath(curYoloModelPath_);
 
     settings_->beginGroup("Dataset");
     cardListEtag_ = settings_->value("CardListEtag").value<QMap<QString, QString>>();
@@ -109,6 +115,7 @@ void Config::save() {
     settings_->setValue("ModelPath", curModelPath_);
     settings_->setValue("YoloModelPath", curYoloModelPath_);
     settings_->setValue("IndexId", curIndexId_);
+    settings_->setValue("WeissSimRoot", weissSimRoot_);
     settings_->endGroup();
 
     settings_->beginGroup("Dataset");
@@ -175,20 +182,33 @@ void Config::setDismissedReleaseTag(const QString &tag)
     save();
 }
 
-void Config::setCurModelPath(const QString &curModelPath)
+void Config::setCurModelPath(const QString &path)
 {
-    curModelPath_ = curModelPath;
+    if (curModelPath_ == path)
+        return;
+    curModelPath_ = path;
     save();
 }
 
-void Config::setCurYoloModelPath(const QString &curYoloModelPath){
-    curYoloModelPath_ = curYoloModelPath;
+void Config::setCurYoloModelPath(const QString &path)
+{
+    if (curYoloModelPath_ == path)
+        return;
+    curYoloModelPath_ = path;
     save();
 }
 
 void Config::setCurIndexId(const QString &curIndexId)
 {
     curIndexId_ = curIndexId;
+    save();
+}
+
+void Config::setWeissSimRoot(const QString &path)
+{
+    if (weissSimRoot_ == path)
+        return;
+    weissSimRoot_ = path;
     save();
 }
 

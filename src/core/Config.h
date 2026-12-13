@@ -30,6 +30,9 @@ public:
     QString getCurYoloModelPath() const {return curYoloModelPath_;}
     void setCurYoloModelPath(const QString &curYoloModelPath_);
 
+    QString getWeissSimRoot() const { return weissSimRoot_; }
+    void setWeissSimRoot(const QString &path);
+
     QString getCurIndexId() const {return curIndexId_;}
     void setCurIndexId(const QString &curIndexId);
 
@@ -49,10 +52,15 @@ public:
     void setCurDetectLocaleMode(DetectLocaleMode newLocaleMode);
 
     // Models download link
-    const QString CardIdentifierDl_ = "https://huggingface.co/SamTheCoder777/Card_Identifier/"
-                                      "resolve/main/card_identifier.onnx?download=true";
-    const QString CardDetectorDl_ = "https://huggingface.co/SamTheCoder777/Card_Detector/resolve/"
-                                    "main/card_detector.onnx?download=true";
+    const QString CardIdentifierDl_ = QStringLiteral(
+        "https://huggingface.co/SamTheCoder777/Card_Identifier_v2/resolve/main/large-accurate/"
+        "card_identifier_large_v2.onnx?download=true");
+    const QString CardIdentifierInt8Dl_ = QStringLiteral(
+        "https://huggingface.co/SamTheCoder777/Card_Identifier_v2/resolve/main/small-efficient/"
+        "card_identifier_small_v2.onnx?download=true");
+    const QString CardDetectorDl_ = QStringLiteral(
+        "https://huggingface.co/SamTheCoder777/Card_Detector/resolve/"
+        "main/card_detector.onnx?download=true");
 
     // Github repo
     const QString releaseRepo_ = "SamTheCoder777/WeissSchwarzDeckImporter";
@@ -287,15 +295,19 @@ private:
     // Local DB Settings
     QString cardDataSource_ = QStringLiteral("local");
 
+    // Weiss Sim Path
+    QString weissSimRoot_;
+
     // ---------------------------
 
     bool native_ = true;
     int imgSize_ = 336;
 
     // --- index settings ---
-    QString kDefaultManifestUrl = "https://huggingface.co/datasets/SamTheCoder777/ws-index/raw/main/manifest.json";
+    QString kDefaultManifestUrl
+        = "https://huggingface.co/datasets/SamTheCoder777/ws-index-v2/raw/main/manifest.json";
     QString kEnDefaultManifestUrl
-        = "https://huggingface.co/datasets/SamTheCoder777/ws-index-en/raw/main/manifest.json";
+        = "https://huggingface.co/datasets/SamTheCoder777/ws-index-en-v2/raw/main/manifest.json";
     QString indexInstallPath_;
     QString indexManifestUrl_;
     QString enIndexManifestUrl_;

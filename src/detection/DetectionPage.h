@@ -76,6 +76,7 @@ private:
     int currentSel_ = -1;
 
     bool detecting_ = false;
+    bool compareOpen_ = false;
 
     void requestImage(const QImage &image, const QString &path = QString());
     void finishPendingImage();
@@ -97,9 +98,14 @@ private:
     void confirmCandidate(int candIndex);
     void confirmCandidateCode(const QString &code);
     void exportDeck();
+    void exportDeckImpl(bool simulator, bool png = false);
+
     QImage handlePasteImage();
     void runFilteredSearch(const QVariantMap &filters, const QString &summary);
     void clearFilteredSearch();
     void redetectSelection(int i);
     int canvasIndexFor(int selIdx) const;
+
+signals:
+    void detectedPngReady(const QVariantList &rows);
 };

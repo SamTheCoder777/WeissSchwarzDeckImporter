@@ -8,6 +8,7 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickWidget>
+#include <QScopedValueRollback>
 #include <QShortcut>
 #include <QTimer>
 #include <QUrl>
@@ -18,6 +19,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "../core/Config.h"
+#include "../core/WeissSim.h"
 #include "../database/DatabaseUtil.h"
 #include "../images/CardImageProvider.h"
 #include "../index/IndexCatalog.h"
@@ -88,6 +90,10 @@ DetectionPage::DetectionPage(ModelService *models,
 
         QTimer::singleShot(0, this, [this] { finishPendingImage(); });
     });
+
+    connect(models_, &ModelService::loadedChanged, this, [this] { pushStateToQml(); });
+    connect(models_, &ModelService::indexStateChanged, this, [this] { pushStateToQml(); });
+
     candModel_->setDatabaseUtil(dbUtil_);
 
     QShortcut *pasteShortcut = new QShortcut(QKeySequence::Paste, this);
@@ -403,7 +409,13 @@ void DetectionPage::buildUi() {
     connect(bridge_, &UiBridge::rotateCardRequested, this, &DetectionPage::rotateSelectionImage);
     connect(bridge_, &UiBridge::confirmRequested,    this, &DetectionPage::confirmCandidate);
     connect(bridge_, &UiBridge::confirmCodeRequested, this, &DetectionPage::confirmCandidateCode);
-    connect(bridge_, &UiBridge::exportRequested,     this, &DetectionPage::exportDeck);
+    connect(bridge_, &UiBridge::exportRequested, this, &DetectionPage::exportDeck);
+    connect(bridge_, &UiBridge::simulatorExportRequested, this, [this] {
+        exportDeckImpl(true);
+    });
+    connect(bridge_, &UiBridge::detectedPngRequested, this, [this] {
+        exportDeckImpl(false, true);
+    });
     connect(bridge_, &UiBridge::detectRequested,     this, &DetectionPage::runDetection);
     connect(bridge_, &UiBridge::quantityRequested, this, [this](int q) {
         if (currentSel_ < 0 || currentSel_ >= sel_.size())
@@ -544,6 +556,10 @@ void DetectionPage::openCompareDialog()
 
 void DetectionPage::openCompareAt(int candidateIndex)
 {
+    if (compareOpen_ || detecting_ || models_->isLoading())
+        return;
+    const QScopedValueRollback<bool> opening(compareOpen_, true);
+
     if (currentSel_ < 0 || currentSel_ >= sel_.size())
         return;
 
@@ -857,6 +873,12 @@ void DetectionPage::runDetection() {
         QMessageBox::information(this, "please wait", "Model services busy...");
         return;
     }
+    if (!models_->indexReady()) {
+        QMessageBox::information(this,
+                                 "Index required",
+                                 "Choose or update a compatible V2 index on the FAISS page.");
+        return;
+    }
     syncSelections();
     if (sel_.isEmpty()) { QMessageBox::information(this, "No selection", "Select at least one card."); return; }
 
@@ -905,7 +927,10 @@ void DetectionPage::runDetection() {
             models->setBusy(false);
             QApplication::restoreOverrideCursor();
             detecting_ = false;
+
             if (!errorMsg->isEmpty()) {
+                pushStateToQml();
+
                 QMessageBox::critical(this, "Search Error", *errorMsg);
                 return;
             }
@@ -937,6 +962,7 @@ void DetectionPage::runDetection() {
             *errorMsg = e.what();
         }
     });
+    models->trackSearchTask(fut);
     detectWatcher_.setFuture(fut);
 }
 
@@ -1024,7 +1050,13 @@ void DetectionPage::confirmCandidateCode(const QString &code)
     confirmCandidate(0);
 }
 
-void DetectionPage::exportDeck() {
+void DetectionPage::exportDeck()
+{
+    exportDeckImpl(false);
+}
+
+void DetectionPage::exportDeckImpl(bool simulator, bool png)
+{
     QStringList lines;
     int missing = 0;
     for (const auto& s : sel_) {
@@ -1039,6 +1071,42 @@ void DetectionPage::exportDeck() {
         QMessageBox::question(this, "Unconfirmed cards",
                               QString("%1 selection(s) are not confirmed and will be skipped.\nExport anyway?")
                                   .arg(missing)) != QMessageBox::Yes) return;
+
+    if (png) {
+        if (lines.size() > 50) {
+            QMessageBox::warning(this, "PNG export", "PNG export supports up to 50 cards.");
+            return;
+        }
+        QHash<QString, int> quantities;
+        QStringList order;
+        for (const auto &line : lines) {
+            const auto code = line.trimmed();
+            if (!quantities.contains(code)) order.append(code);
+            ++quantities[code];
+        }
+        QVariantList rows;
+        for (const auto &code : order) {
+            QVariantMap card = dbUtil_->cardDataFor(code);
+            if (card.value("picture").toString().trimmed().isEmpty())
+                card.insert("picture", dbUtil_->imageUrlFor(code));
+            if (code.isEmpty() || card.value("picture").toString().trimmed().isEmpty()) {
+                QMessageBox::warning(this, "PNG export",
+                    QString("No image is available for %1. Check the card database and try again.").arg(code));
+                return;
+            }
+            card.insert("cardCode", code);
+            card.insert("copies", quantities.value(code));
+            rows.append(card);
+        }
+        emit detectedPngReady(rows);
+        return;
+    }
+
+    if (simulator) {
+        WeissSim::exportDeck(this, Config::instance().getWeissSimRoot(),
+                             "Detected cards", lines);
+        return;
+    }
 
     QString p = QFileDialog::getSaveFileName(this, "Export deck list", "deck.txt", "Text (*.txt)");
     if (p.isEmpty()) return;
@@ -1086,7 +1154,8 @@ void DetectionPage::exportDeck() {
 
 void DetectionPage::runFilteredSearch(const QVariantMap &filters, const QString &summary)
 {
-    //qDebug() << "[Filter] requested:" << summary << "sel" << currentSel_ << filters;
+    if (models_->isLoading() || models_->busy() || !models_->indexReady())
+        return;
 
     if (currentSel_ < 0 || currentSel_ >= sel_.size()) {
         return;
@@ -1128,10 +1197,13 @@ void DetectionPage::clearFilteredSearch()
 
 void DetectionPage::redetectSelection(int i)
 {
+    if (models_->isLoading() || models_->busy() || !models_->indexReady())
+        return;
+
     if (i < 0 || i >= sel_.size())
         return;
 
-    const cv::Mat crop = cropForSelection(canvasIndexFor(canvasIndexFor(i)));
+    const cv::Mat crop = cropForSelection(canvasIndexFor(i));
     std::vector<Candidate> cands = models_->search(crop, 500);
 
     auto &s = sel_[i];

@@ -151,7 +151,7 @@ Item {
         parent: root.popupParent || root.parent
         popupType: Popup.Item
         width: Math.max(1, Math.min(230, parent.width - 16))
-        height: actions.mode === "import" ? 84 : 120
+        height: contentItem.implicitHeight + topPadding + bottomPadding
         padding: 8
         z: 100
         modal: false
@@ -168,6 +168,15 @@ Item {
                 Layout.fillWidth: true
                 text: actions.mode === "import" ? "Open .txt in My Deck" : "Export .txt"
                 onClicked: root.chooseAction("txt")
+            }
+            ActionButton {
+                Layout.fillWidth: true
+                visible: actions.mode === "export"
+                enabled: !deckBuilder.exporting && !deckBuilder.editionChangePending
+                         && (root.deckMode ? deckBuilder.totalCards > 0
+                                           : galleryController.detectedRows.length > 0)
+                text: "Export to Simulator"
+                onClicked: root.chooseAction("sim")
             }
             ActionButton {
                 Layout.fillWidth: true
