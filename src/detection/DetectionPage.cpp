@@ -319,6 +319,7 @@ void DetectionPage::buildUi() {
     installedSearchProxy_->setDynamicSortFilter(true);
 
     auto* qmlPanel = new QQuickWidget;
+    qmlPanel->setObjectName(QStringLiteral("detectionResultsPanel"));
     qmlPanel->engine()->addImageProvider("crop", cropProvider_);
     qmlPanel->engine()->addImageProvider("cardcache", new CardImageProvider(dbUtil_));
     qmlPanel->rootContext()->setContextProperty("cardDatabase", dbUtil_);
@@ -584,13 +585,23 @@ void DetectionPage::openCompareAt(int candidateIndex)
     }
 
     const cv::Mat crop = cropForSelection(canvasIndexFor(currentSel_));
-
     const QImage cropImage = crop.empty() ? QImage() : matToQImage(crop);
 
     QSqlDatabase db;
-    CompareDialog dialog(cropImage, cands, start, db, dbUtil_, this);
 
-    if (dialog.exec() == QDialog::Accepted) {
+    CompareDialog dialog(cropImage, cands, start, db, dbUtil_, this);
+    auto *resultsPanel = findChild<QQuickWidget *>(QStringLiteral("detectionResultsPanel"));
+    const bool restoreUpdates = resultsPanel && resultsPanel->updatesEnabled();
+
+    if (restoreUpdates)
+        resultsPanel->setUpdatesEnabled(false);
+
+    const int result = dialog.exec();
+
+    if (restoreUpdates)
+        resultsPanel->setUpdatesEnabled(true);
+
+    if (result == QDialog::Accepted) {
         const int confirmedIndex = dialog.confirmedIndex();
 
         if (confirmedIndex >= 0)

@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QDesktopServices>
 #include <QElapsedTimer>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -18,6 +19,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QtConcurrent>
 
 #include "../database/DatabaseUtil.h"
 #include "../images/CardImageProvider.h"
@@ -51,11 +53,7 @@ protected:
         const qreal dpr = devicePixelRatioF();
         const QSize pixels(qMax(1, qRound(width() * dpr)), qMax(1, qRound(height() * dpr)));
         if (scaled_.isNull() || pixels != cachedPixels_) {
-            QElapsedTimer timer;
-            timer.start();
             scaled_ = image_.scaled(pixels, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            if (timer.elapsed() >= 25)
-                qInfo() << "[Compare] image scaling took" << timer.elapsed() << "ms";
             cachedPixels_ = pixels;
         }
         const QSizeF logical(scaled_.width() / dpr, scaled_.height() / dpr);
@@ -82,7 +80,12 @@ CompareDialog::CompareDialog(const QImage& crop,
     setWindowTitle("Compare & Confirm");
     setModal(true);
     resize(900, 800);
-    setStyleSheet("QDialog{background:#1b1d21;} QLabel{color:#e8eaed;}");
+    QPalette dialogPalette = palette();
+    dialogPalette.setColor(QPalette::Window, QColor("#1b1d21"));
+    setPalette(dialogPalette);
+    setAutoFillBackground(true);
+
+    setStyleSheet("QLabel { color: #e8eaed; }");
 
     auto* root = new QVBoxLayout(this);
 
@@ -246,7 +249,18 @@ CompareDialog::CompareDialog(const QImage& crop,
     });
 
     qApp->installEventFilter(this);
-    showCandidate(startIndex >= 0 && startIndex < (int) cands_.size() ? startIndex : 0);
+    const int firstCandidate = startIndex >= 0 && startIndex < int(cands_.size()) ? startIndex : 0;
+
+    if (!cands_.empty()) {
+        cur_ = firstCandidate;
+        showLoading(true);
+
+        const auto openingGeneration = imageGeneration_;
+        QTimer::singleShot(0, this, [this, firstCandidate, openingGeneration] {
+            if (isVisible() && imageGeneration_ == openingGeneration)
+                showCandidate(firstCandidate);
+        });
+    }
 
     setFocusPolicy(Qt::StrongFocus);
     setFocus();
@@ -279,110 +293,126 @@ void CompareDialog::tryNextImage(const QStringList &urls, int index, quint64 gen
     const int revision = dbUtil_->dataRevision();
     const QString context = dbUtil_->imageContext();
 
-    while (index < urls.size()) {
-        const QString url = urls.at(index++);
-
-        if (!dbUtil_->hasExactImageUrl(requestedCode, url)) {
-            showOfficialPage(requestedCode);
-            return;
-        }
-
-        const QString cachePath = CardImageProvider::cacheFilePath(url);
-
-        QImage cached(cachePath);
-
-        if (!cached.isNull()) {
-            dbUtil_->reportLoadedImage(requestedCode, url);
-
-            CardImageProvider::rememberImage(requestedCode, cached);
-
-            showLoadedImage(requestedCode, cached);
-            return;
-        }
-
-        if (dbUtil_->imageRetryBlocked(url))
-            continue;
-
-        NetRequest request;
-        request.url = QUrl(url);
-        request.key = QStringLiteral("card-image:") + url;
-        request.useCache = false;
-        request.timeoutMs = 15000;
-        request.maxBodyBytes = 15LL * 1024 * 1024;
-        request.retries = 0;
-
-        showLoading(true);
-        imageRequestId_ = NetGuard::instance().get(
-            request,
-            this,
-            [this, urls, index, generation, revision, context, requestedCode, url, cachePath](
-                const NetResult &result) {
-                if (generation != imageGeneration_ || !dbUtil_
-                    || revision != dbUtil_->dataRevision() || context != dbUtil_->imageContext()) {
-                    return;
-                }
-
-                imageRequestId_ = 0;
-
-                if (result.status == NetResult::Cancelled)
-                    return;
-
-                QImage image;
-
-                if (result.ok())
-                    image.loadFromData(result.body);
-
-                if (!image.isNull()) {
-                    CardImageProvider::rememberImage(requestedCode, image);
-
-                    dbUtil_->reportLoadedImage(requestedCode, url);
-
-                    QSaveFile file(cachePath);
-
-                    if (!file.open(QIODevice::WriteOnly)) {
-                        qWarning() << "Image cache open failed:" << cachePath << file.errorString();
-                    } else if (file.write(result.body) != result.body.size()) {
-                        file.cancelWriting();
-
-                        qWarning()
-                            << "Image cache write failed:" << cachePath << file.errorString();
-                    } else if (!file.commit()) {
-                        qWarning()
-                            << "Image cache commit failed:" << cachePath << file.errorString();
-                    }
-
-                    imageMessage_.clear();
-                    showLoadedImage(requestedCode, image);
-                    return;
-                }
-
-                if (!result.blocked && result.status == NetResult::ClientError
-                    && (result.http == 404 || result.http == 410)) {
-                    dbUtil_->recordImageFailure(url, result.http);
-                }
-
-                imageMessage_ = result.ok() ? QStringLiteral("Invalid image data.")
-                                            : result.message;
-
-                qWarning() << "[IMAGE][Compare][FAILED]" << requestedCode << url << imageMessage_;
-
-                tryNextImage(urls, index, generation);
-            });
-
+    if (index >= urls.size()) {
+        showOfficialPage(requestedCode);
         return;
     }
 
-    showOfficialPage(requestedCode);
+    const QString url = urls.at(index++);
+    if (!dbUtil_->hasExactImageUrl(requestedCode, url)) {
+        showOfficialPage(requestedCode);
+        return;
+    }
+
+    const QString cachePath = CardImageProvider::cacheFilePath(url);
+    showLoading(true);
+
+    auto *cacheRead = new QFutureWatcher<QImage>(this);
+    connect(
+        cacheRead,
+        &QFutureWatcher<QImage>::finished,
+        this,
+        [this, cacheRead, urls, index, generation, revision, context, requestedCode, url, cachePath] {
+            cacheRead->deleteLater();
+
+            if (generation != imageGeneration_ || !dbUtil_ || revision != dbUtil_->dataRevision()
+                || context != dbUtil_->imageContext()) {
+                return;
+            }
+
+            const QImage cached = cacheRead->result();
+            if (!cached.isNull()) {
+                dbUtil_->reportLoadedImage(requestedCode, url);
+                CardImageProvider::rememberImage(requestedCode, cached);
+                showLoadedImage(requestedCode, cached);
+                return;
+            }
+
+            if (dbUtil_->imageRetryBlocked(url)) {
+                tryNextImage(urls, index, generation);
+                return;
+            }
+
+            NetRequest request;
+            request.url = QUrl(url);
+            request.key = QStringLiteral("card-image:") + url;
+            request.useCache = false;
+            request.timeoutMs = 15000;
+            request.maxBodyBytes = 15LL * 1024 * 1024;
+            request.retries = 0;
+
+            imageRequestId_ = NetGuard::instance().get(
+                request,
+                this,
+                [this, urls, index, generation, revision, context, requestedCode, url, cachePath](
+                    const NetResult &result) {
+                    if (generation != imageGeneration_ || !dbUtil_
+                        || revision != dbUtil_->dataRevision()
+                        || context != dbUtil_->imageContext()) {
+                        return;
+                    }
+
+                    imageRequestId_ = 0;
+
+                    if (result.status == NetResult::Cancelled)
+                        return;
+
+                    QImage image;
+
+                    if (result.ok())
+                        image.loadFromData(result.body);
+
+                    if (!image.isNull()) {
+                        CardImageProvider::rememberImage(requestedCode, image);
+
+                        dbUtil_->reportLoadedImage(requestedCode, url);
+
+                        QSaveFile file(cachePath);
+
+                        if (!file.open(QIODevice::WriteOnly)) {
+                            qWarning()
+                                << "Image cache open failed:" << cachePath << file.errorString();
+                        } else if (file.write(result.body) != result.body.size()) {
+                            file.cancelWriting();
+
+                            qWarning()
+                                << "Image cache write failed:" << cachePath << file.errorString();
+                        } else if (!file.commit()) {
+                            qWarning()
+                                << "Image cache commit failed:" << cachePath << file.errorString();
+                        }
+
+                        imageMessage_.clear();
+                        showLoadedImage(requestedCode, image);
+                        return;
+                    }
+
+                    if (!result.blocked && result.status == NetResult::ClientError
+                        && (result.http == 404 || result.http == 410)) {
+                        dbUtil_->recordImageFailure(url, result.http);
+                    }
+
+                    imageMessage_ = result.ok() ? QStringLiteral("Invalid image data.")
+                                                : result.message;
+
+                    qWarning() << "[IMAGE][Compare][FAILED]" << requestedCode << url
+                               << imageMessage_;
+
+                    tryNextImage(urls, index, generation);
+                });
+        });
+
+    cacheRead->setFuture(QtConcurrent::run([cachePath] { return QImage(cachePath); }));
 }
 
 void CompareDialog::showCandidate(int i)
 {
     QElapsedTimer timer;
     timer.start();
-    const auto timing = qScopeGuard([&timer] {
-        if (timer.elapsed() >= 25)
-            qInfo() << "[Compare] candidate preparation took" << timer.elapsed() << "ms";
-    });
+    // const auto timing = qScopeGuard([&timer] {
+    //     qInfo() << "[Compare] image scaling" << timer.nsecsElapsed() / 1'000'000.0 << "ms";
+    //     qInfo() << "[Compare] candidate preparation took" << timer.elapsed() << "ms";
+    // });
     if (cands_.empty())
         return;
 
