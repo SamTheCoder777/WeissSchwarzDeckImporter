@@ -211,9 +211,14 @@ Rectangle {
                     color: root.text1
                     font.pixelSize: 13
                     font.bold: true
-                    elide: Text.ElideRight
+
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
+
+                    wrapMode: Text.NoWrap
+                    elide: Text.ElideNone
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 10
                 }
 
                 Button {

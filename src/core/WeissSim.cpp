@@ -282,9 +282,10 @@ QString writeDeck(QString root, QString name, const QStringList &codes, QString 
             error=f.fileName()+"\n"+f.errorString();
             return {};
         }
-        auto bytes = ("# WeissSim Deck\nName: "+label+"\nDate: "+
-            QDateTime::currentDateTime().toString("HH:mm  dd-MM-yyyy")+
-            "\nSleeve: \n\nCards:\n"+codes.join('\n')+"\n").toUtf8();
+        auto bytes = ("# WeissSim Deck\nName: " + label
+                      + "\nDate: " + QDateTime::currentDateTime().toString("HH:mm  MM/dd/yyyy")
+                      + "\nSleeve: \n\nCards:\n" + codes.join('\n') + "\n")
+                         .toUtf8();
         if (f.write(bytes)!=bytes.size() || !f.flush()) {
             error="Cannot finish writing "+f.fileName()+"\n"+f.errorString();
             f.close();
@@ -637,8 +638,9 @@ void showSetup(QWidget *parent, const QString &root)
     box.setText(root.trimmed().isEmpty()
         ? "Choose your Weiss Simulator folder before exporting."
         : "The saved Weiss Simulator folder is unavailable or incomplete.");
-    box.setInformativeText("In Settings, choose the folder containing CardContent/Cards."
-                           "\nThen return here and export again.");
+    box.setInformativeText(
+        "In Settings, choose the simulator install folder containing CardContent/Cards."
+        "\nThen return here and export again.");
     auto *open = box.addButton("Open Settings", QMessageBox::AcceptRole);
     box.setDefaultButton(open);
     box.setEscapeButton(QMessageBox::Cancel);
@@ -676,7 +678,8 @@ QWidget *settingsRow(QWidget *parent, const QString &root, std::function<void(QS
     layout->addWidget(new QLabel("Weiss Simulator",row));
     auto field = new QLineEdit(root,row);
     field->setReadOnly(true);
-    field->setPlaceholderText("Choose the folder containing CardContent");
+    field->setPlaceholderText(
+        "In Settings, choose the simulator install folder containing CardContent/Cards.");
     layout->addWidget(field,1);
     auto button = [&](QString label) {
         auto b = new QPushButton(label,row);
@@ -692,7 +695,8 @@ QWidget *settingsRow(QWidget *parent, const QString &root, std::function<void(QS
         if (path.isEmpty()) return;
         path=QFileInfo(path).canonicalFilePath();
         if (path.isEmpty() || !QDir(cardsPath(path)).exists()) {
-            warn(row,"Select the simulator root containing CardContent/Cards.");
+            warn(row,
+                 "In Settings, choose the simulator install folder containing CardContent/Cards.");
             return;
         }
         field->setText(path);
