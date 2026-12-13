@@ -678,8 +678,8 @@ QWidget *settingsRow(QWidget *parent, const QString &root, std::function<void(QS
     layout->addWidget(new QLabel("Weiss Simulator",row));
     auto field = new QLineEdit(root,row);
     field->setReadOnly(true);
-    field->setPlaceholderText(
-        "In Settings, choose the simulator install folder containing CardContent/Cards.");
+    field->setPlaceholderText("choose the simulator install folder containing CardContent/Cards. "
+                              "eg) C:\\Games\\Weiss-Sim-0.7.9.7");
     layout->addWidget(field,1);
     auto button = [&](QString label) {
         auto b = new QPushButton(label,row);
